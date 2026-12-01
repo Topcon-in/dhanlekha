@@ -1411,11 +1411,32 @@ function sanitizeStateBeforeSave(rawState) {
   return safeObj;
 }
 
+  function getNativeStorageBridge() {
+  return window.DhanLekhaNativeStorage || window.AndroidStorage || null;
+}
+
+function saveToPhoneStorage(serializedJson) {
+  const bridge = getNativeStorageBridge();
+  if (!bridge) return;
+  if (typeof bridge.saveData === "function") bridge.saveData(serializedJson);
+  else if (typeof bridge.writeData === "function") bridge.writeData(serializedJson);
+  else if (typeof bridge.setItem === "function") bridge.setItem(STORAGE_KEY, serializedJson);
+}
+
+function loadFromPhoneStorage() {
+  const bridge = getNativeStorageBridge();
+  if (!bridge) return null;
+  if (typeof bridge.loadData === "function") return bridge.loadData();
+  if (typeof bridge.readData === "function") return bridge.readData();
+  if (typeof bridge.getItem === "function") return bridge.getItem(STORAGE_KEY);
+  return null;
+}
 function saveState() {
   try {
     appState = sanitizeStateBeforeSave(appState);
     const serialized = JSON.stringify(appState);
     localStorage.setItem(STORAGE_KEY, serialized);
+    saveToPhoneStorage(serialized);
     if (hasAnySavedRecords(appState)) {
       localStorage.setItem(BACKUP_SNAPSHOT_KEY, serialized);
     }
