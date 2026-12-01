@@ -1348,7 +1348,8 @@ function hasAnySavedRecords(stateObj) {
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const nativeRaw = loadFromPhoneStorage();
+const raw = localStorage.getItem(STORAGE_KEY) || nativeRaw;
     const backupRaw = localStorage.getItem(BACKUP_SNAPSHOT_KEY);
     let parsed = null;
 
