@@ -5987,13 +5987,7 @@ window.shareSplitReportPdf = async function () {
       .catch(() => {});
   });
 
-  let swReloaded = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (swReloaded) return;
-    swReloaded = true;
-    window.location.reload();
-  });
-}
+
 </script>
 <style>
   #dhanlekhaSplash {
