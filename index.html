@@ -1577,6 +1577,10 @@ function getFilteredRecordsByDatePeriod(options = {}) {
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December"
   ];
+    const allEntries = [
+    ...(Array.isArray(appState?.entries) ? appState.entries : []),
+    ...Object.values(appState?.categoryBuckets || {}).flat().filter(Boolean)
+  ];
   const records = getFilteredRecordsByDatePeriod({
     mode: "yearly",
     year: targetYear,
@@ -4066,6 +4070,12 @@ window.refreshReportsOnly = renderLiveChartsFromCurrentRecords;
 
   function buildMonthPagedDocument(titleText, subtitleText, rows) {
     const groups = new Map();
+    const safePdfRows = (Array.isArray(rows) && rows.length)
+  ? rows
+  : [
+      ...(Array.isArray(appState?.entries) ? appState.entries : []),
+      ...Object.values(appState?.categoryBuckets || {}).flat().filter(Boolean)
+    ];
     rows.forEach((r) => {
       const ym = /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : "No Date";
       if (!groups.has(ym)) groups.set(ym, []);
