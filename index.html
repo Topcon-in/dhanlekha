@@ -4182,6 +4182,26 @@ function importBackupFile(event) {
   };
   reader.readAsText(file);
 }
+  function safeRefreshReports() {
+  try {
+    const monthInp = document.getElementById("reportMonthPicker");
+    const yearInp = document.getElementById("reportYearPicker");
+    const entriesList = Array.isArray(appState?.entries) ? appState.entries : [];
+    const datedEntry = entriesList.find((item) => item && typeof item.date === "string" && /^\d{4}-\d{2}/.test(item.date));
+
+    if (monthInp && !monthInp.value) {
+      monthInp.value = datedEntry ? datedEntry.date.slice(0, 7) : getTodayISO().slice(0, 7);
+    }
+    if (yearInp && !yearInp.value) {
+      yearInp.value = datedEntry ? datedEntry.date.slice(0, 4) : String(new Date().getFullYear());
+    }
+    if (typeof refreshReportsOnly === "function") {
+      refreshReportsOnly();
+    }
+  } catch (err) {
+    console.error("Chart refresh error:", err);
+  }
+}
 
 function confirmSafeReset() {
   const doubleCheck = window.confirm(
