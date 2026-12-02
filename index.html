@@ -6241,26 +6241,23 @@ window.shareSplitReportPdf = async function () {
  </script>
 <script>
   if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("./service-worker.js?v=b01a5ec")
-      .then((reg) => {
-        reg.update();
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: "SKIP_WAITING" });
+  navigator.serviceWorker.getRegistration().then((reg) => {
+    if (!reg) return;
+    reg.update();
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: "SKIP_WAITING" });
+    }
+    reg.addEventListener("updatefound", () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener("statechange", () => {
+        if (nw.state === "installed" && navigator.serviceWorker.controller) {
+          nw.postMessage({ type: "SKIP_WAITING" });
         }
-        reg.addEventListener("updatefound", () => {
-          const nw = reg.installing;
-          if (!nw) return;
-          nw.addEventListener("statechange", () => {
-            if (nw.state === "installed" && navigator.serviceWorker.controller) {
-              nw.postMessage({ type: "SKIP_WAITING" });
-            }
-          });
-        });
-      })
-      .catch(() => {});
-  });
+      });
+    });
+  }).catch(() => {});
+}
 
 
 </script>
