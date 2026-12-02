@@ -7662,6 +7662,15 @@ document.addEventListener("DOMContentLoaded", () => {
     let baseRows = [];
     if (activeCat) {
       baseRows = getStrictCategoryEntries(activeCat);
+      if (!Array.isArray(baseRows) || baseRows.length === 0) {
+    const target = activeCat.trim().toLowerCase();
+    const allEntries = Array.isArray(window.appState?.entries) ? window.appState.entries : [];
+    baseRows = allEntries.filter((e) => {
+      const c = String(e?.category || "").trim().toLowerCase();
+      const w = String(e?.workspaceCategory || "").trim().toLowerCase();
+      return c === target || w === target;
+    });
+  }
     } else {
       const catSel = document.getElementById("categoryFilterSelect")?.value || "all";
       if (catSel && catSel !== "all") {
