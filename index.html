@@ -6207,17 +6207,6 @@ function updateAppLockSettingsUI() {
   if (deleteBtn) deleteBtn.style.display = cfg.enabled ? "inline-flex" : "none";
 }
 
-  if (inputEl) inputEl.disabled = false;
-  const cfg = getAppLockConfig();
-  if (statusEl) {
-    statusEl.textContent = cfg.enabled
-      ? "Status: Lock Enabled (Password required when opening app)"
-      : "Status: Unlocked (No passcode set)";
-  }
-  if (saveBtn) saveBtn.style.display = cfg.enabled ? "none" : "inline-flex";
-  if (changeBtn) changeBtn.style.display = cfg.enabled ? "inline-flex" : "none";
-}
-
 function saveAppLockCode() {
   if (!DHANLEKHA_APP_LOCK_PREMIUM_UNLOCKED) {
     showAppLockProAlert();
