@@ -1571,6 +1571,87 @@ function getFilteredRecordsByDatePeriod(options = {}) {
     return true;
   });
 }
+  function getYearlyMonthRowsData(year, category = "all", type = "all") {
+  const targetYear = String(year || new Date().getFullYear());
+  const monthNames = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+  ];
+  const records = getFilteredRecordsByDatePeriod({
+    mode: "yearly",
+    year: targetYear,
+    category,
+    type
+  });
+
+  return monthNames.map((name, idx) => {
+    const ym = `${targetYear}-${String(idx + 1).padStart(2, "0")}`;
+    let count = 0;
+    let income = 0;
+    let expense = 0;
+
+    records.forEach((item) => {
+      if (String(item.date || "").startsWith(ym)) {
+        count += 1;
+        const amt = toSafeNumber(item.amount, 0);
+        if (String(item.type).toLowerCase() === "income") {
+          income += amt;
+        } else {
+          expense += amt;
+        }
+      }
+    });
+
+    return {
+      ym,
+      label: `${name} ${targetYear}`,
+      count,
+      budgetText: typeof getYearlyDisplayBudget === "function" ? getYearlyDisplayBudget(ym) : "",
+      income,
+      expense,
+      netBalance: income - expense
+    };
+  });
+}
+
+function renderYearlySummaryTable(containerId = "tableContainer") {
+  const wrap = document.getElementById(containerId);
+  if (!wrap) return;
+
+  const year = document.getElementById("yearPicker")?.value || String(new Date().getFullYear());
+  const category = activeHisaabCategory && activeHisaabCategory !== "all"
+    ? activeHisaabCategory
+    : (document.getElementById("categoryFilterSelect")?.value || "all");
+  const type = document.getElementById("typeFilterSelect")?.value || "all";
+
+  const rowsData = getYearlyMonthRowsData(year, category, type);
+  const rowsHTML = rowsData.map((r) => `
+    <tr>
+      <td>${escapeHTML(r.label)}</td>
+      <td>${r.count} ${r.count === 1 ? "entry" : "entries"}</td>
+      <td>${escapeHTML(r.budgetText)}</td>
+      <td style="color:#34d399; font-weight:600;">${formatINR(r.income)}</td>
+      <td style="color:#f87171; font-weight:600;">${formatINR(r.expense)}</td>
+      <td style="font-weight:700;">${formatINR(r.netBalance)}</td>
+    </tr>
+  `).join("");
+
+  wrap.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Month</th>
+          <th>Entries</th>
+          <th>Budget</th>
+          <th>Income</th>
+          <th>Expense</th>
+          <th>Net Balance</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHTML}</tbody>
+    </table>
+  `;
+}
 function archivePreviousYearSummary(prevYear) {
   if (!prevYear || !Array.isArray(appState.entries)) return null;
   const yearEntries = appState.entries.filter((e) => e.date && e.date.startsWith(`${prevYear}-`));
