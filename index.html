@@ -1297,7 +1297,7 @@ body {
 </nav>
 <script>
     const STORAGE_KEY = "dhanlekha_offline_v1";
-    let appState = { setupDone: false, monthlyBudget: 10000, entries: [] };
+    let appState = { setupDone: false, monthlyBudget: 0, entries: [] };
     let currentView = "today";
 
   function toSafeNumber(val, fallback = 0) {
@@ -1305,7 +1305,7 @@ body {
   return Number.isFinite(n) ? n : fallback;
 }
 
-function normalizeMonthlyBudgets(rawMap, fallbackDefault = 10000) {
+function normalizeMonthlyBudgets(rawMap, fallbackDefault = 0) {
   const clean = {};
   if (rawMap && typeof rawMap === "object") {
     Object.keys(rawMap).forEach((ym) => {
@@ -1400,8 +1400,8 @@ function loadState() {
     }
 
     if (parsed) {
-      const budget = toSafeNumber(parsed.monthlyBudget, 10000);
-      const safeBudget = budget >= 0 ? budget : 10000;
+      const budget = toSafeNumber(parsed.monthlyBudget, 0);
+      const safeBudget = budget >= 0 ? budget : 0;
       const budgetsMap = normalizeMonthlyBudgets(parsed.monthlyBudgets, safeBudget);
       const currentYM = getTodayISO().slice(0, 7);
       if (!Object.prototype.hasOwnProperty.call(budgetsMap, currentYM) && parsed.setupDone) {
@@ -1525,7 +1525,7 @@ function handleNewYearRolloverIfNeeded(todayISO) {
 
     const entered = window.prompt(
       `New Year ${currentYear} has started! Enter the monthly budget for ${currentYM}:${prevSummaryText}`,
-      String(appState.monthlyBudget ?? 10000)
+      String(appState.monthlyBudget ?? 0)
     );
     if (entered !== null && entered.trim() !== "") {
       setMonthBudgetValue(currentYM, entered.trim());
@@ -1547,7 +1547,7 @@ function promptNewMonthBudgetIfNeeded(todayISO) {
   }
   const entered = window.prompt(
     `A new month (${currentYM}) has started! Enter the monthly budget for this month:`,
-    String(appState.monthlyBudget ?? 10000)
+    String(appState.monthlyBudget ?? 0)
   );
   if (entered !== null && entered.trim() !== "") {
     setMonthBudgetValue(currentYM, entered.trim());
@@ -1613,8 +1613,8 @@ function completeFirstSetup() {
   const activeYM =
     (document.getElementById("monthPicker") && document.getElementById("monthPicker").value) ||
     getTodayISO().slice(0, 7);
-  const val = toSafeNumber(inputEl ? inputEl.value : 10000, 10000);
-  setMonthBudgetValue(activeYM, val >= 0 ? val : 10000);
+  const val = toSafeNumber(inputEl ? inputEl.value : 0, 0);
+  setMonthBudgetValue(activeYM, val >= 0 ? val : 0);
   appState.setupDone = true;
   saveState();
   const setupModalEl = document.getElementById("setupModal");
@@ -1633,7 +1633,7 @@ function openBudgetModal() {
     getTodayISO().slice(0, 7);
   const monthVal = getMonthBudgetValue(activeYM);
   if (input && typeof appState !== "undefined") {
-    input.value = monthVal !== null ? monthVal : (appState.monthlyBudget ?? 10000);
+    input.value = monthVal !== null ? monthVal : (appState.monthlyBudget ?? 0);
   }
   if (modal) {
     modal.classList.remove("open");
@@ -1977,7 +1977,7 @@ function confirmSafeReset() {
     "Final confirmation: Are you sure you want to reset all data? If you haven't taken a backup yet, click 'Download Backup First'."
   );
   if (!doubleCheck) return;
-  const defaultBudget = 10000;
+  const defaultBudget = 0;
   appState = {
     setupDone: false,
     monthlyBudget: defaultBudget,
@@ -2591,7 +2591,7 @@ function setActiveCategoryBudget() {
   }
   const currentVal = Object.prototype.hasOwnProperty.call(appState.categoryBudgets, activeHisaabCategory)
     ? appState.categoryBudgets[activeHisaabCategory]
-    : (appState.monthlyBudget ?? 10000);
+    : (appState.monthlyBudget ?? 0);
   const input = window.prompt(`Set budget limit for "${activeHisaabCategory}":`, String(currentVal));
   if (input === null || input.trim() === "") return;
   const num = Number(input.trim());
@@ -4522,7 +4522,7 @@ function renderYearlyTable(container, year) {
     exportedAt: new Date().toISOString(),
     state: {
       setupDone: Boolean(cleanState.setupDone),
-      monthlyBudget: toSafeNumber(cleanState.monthlyBudget, 10000),
+      monthlyBudget: toSafeNumber(cleanState.monthlyBudget, 0),
       monthlyBudgets: isSafePlainRecord(cleanState.monthlyBudgets) ? cleanState.monthlyBudgets : {},
       categoryBudgets: isSafePlainRecord(cleanState.categoryBudgets) ? cleanState.categoryBudgets : {},
       entries: Array.isArray(cleanState.entries) ? cleanState.entries : [],
@@ -4776,7 +4776,7 @@ function confirmSafeReset() {
   );
   if (!doubleCheck) return;
 
-  const defaultBudget = 10000;
+  const defaultBudget = 0;
   activeHisaabCategory = null;
   _pendingCategoryBudgetName = null;
   appState = {
@@ -7825,7 +7825,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const catBudget =
       window.appState?.categoryBudgets && typeof window.appState.categoryBudgets[activeCat] === "number"
         ? num(window.appState.categoryBudgets[activeCat])
-        : num(window.appState?.monthlyBudget ?? 10000);
+        : num(window.appState?.monthlyBudget ?? 0);
 
     const rowsHtml = months.map((mName, idx) => {
       const mm = String(idx + 1).padStart(2, "0");
@@ -8039,7 +8039,7 @@ document.addEventListener("DOMContentLoaded", () => {
         window.appState?.categoryBudgets &&
         Object.prototype.hasOwnProperty.call(window.appState.categoryBudgets, activeCat)
           ? numVal(window.appState.categoryBudgets[activeCat])
-          : numVal(window.appState?.monthlyBudget ?? 10000);
+          : numVal(window.appState?.monthlyBudget ?? 0);
 
       const rowsHtml = monthLabels.map((mName, idx) => {
         const mm = String(idx + 1).padStart(2, "0");
