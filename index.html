@@ -3995,6 +3995,125 @@ function exportBackupFile() {
   }
 }
 
+function normalizeBackupRecord(item, fallbackType = "expense", fallbackCategory = "") {
+  if (!item || typeof item !== "object") return null;
+
+  const rawAmt = item.amount ?? item.amt ?? item.value ?? item.price ?? item.total;
+  const amount = toSafeNumber(rawAmt, NaN);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const rawType = String(item.type ?? item.txnType ?? item.entryType ?? fallbackType).toLowerCase();
+  const type = rawType.includes("inc") || rawType === "credit" || rawType === "+" ? "income" : "expense";
+
+  const rawDate = String(item.date ?? item.createdDate ?? item.txnDate ?? "").trim();
+  const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : "";
+
+  const category = String(
+    item.category ?? item.cat ?? item.categoryName ?? item.workspaceCategory ?? fallbackCategory ?? ""
+  ).trim();
+
+  const paymentMode = String(item.paymentMode ?? item.mode ?? item.payMode ?? "").trim();
+  const source = String(item.source ?? item.title ?? item.purpose ?? item.name ?? "").trim();
+  const note = String(item.note ?? item.notes ?? item.remark ?? item.description ?? "").trim();
+  const time = String(item.time ?? "").trim();
+
+  return {
+    id: String(item.id ?? (Date.now() + "_" + Math.random().toString(36).slice(2, 7))),
+    type,
+    amount,
+    source,
+    category,
+    workspaceCategory: String(item.workspaceCategory ?? category ?? "").trim(),
+    paymentMode,
+    date,
+    time,
+    note,
+    extra1Label: item.extra1Label != null ? String(item.extra1Label) : "",
+    extra1: item.extra1 != null ? String(item.extra1) : "",
+    extra2Label: item.extra2Label != null ? String(item.extra2Label) : "",
+    extra2: item.extra2 != null ? String(item.extra2) : ""
+  };
+}
+
+function collectRecordsFromAnyBackup(parsed) {
+  const entriesOut = [];
+  const splitsOut = [];
+  const bucketsOut = {};
+
+  function pushUniqueEntry(rec) {
+    if (!rec) return;
+    const exists = entriesOut.some((e) => String(e.id) === String(rec.id));
+    if (!exists) entriesOut.push(rec);
+  }
+
+  function scanContainer(obj, suggestedCat = "") {
+    if (!obj) return;
+
+    if (Array.isArray(obj)) {
+      obj.forEach((row) => {
+        if (!row || typeof row !== "object") return;
+
+        if ("person" in row || "direction" in row || "owed_to_me" in row || "i_owe" in row) {
+          splitsOut.push({
+            id: String(row.id ?? ("sp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6))),
+            person: String(row.person ?? row.personName ?? row.friend ?? row.name ?? "").trim(),
+            direction: row.direction === "i_owe" || row.type === "i_owe" ? "i_owe" : "owed_to_me",
+            amount: toSafeNumber(row.amount ?? row.amt ?? 0, 0),
+            date: String(row.date ?? "").slice(0, 10),
+            note: String(row.note ?? row.notes ?? "").trim(),
+            settled: Boolean(row.settled)
+          });
+          return;
+        }
+
+        const rec = normalizeBackupRecord(row, "expense", suggestedCat);
+        if (rec) {
+          pushUniqueEntry(rec);
+          const catName = rec.category || suggestedCat || "Uncategorized";
+          const catKey = getCategoryBucketKey(catName);
+          if (!Array.isArray(bucketsOut[catKey])) bucketsOut[catKey] = [];
+          bucketsOut[catKey].push({ ...rec });
+        }
+      });
+      return;
+    }
+
+    if (typeof obj === "object") {
+      if (Array.isArray(obj.entries)) scanContainer(obj.entries, suggestedCat);
+      if (Array.isArray(obj.transactions)) scanContainer(obj.transactions, suggestedCat);
+      if (Array.isArray(obj.records)) scanContainer(obj.records, suggestedCat);
+      if (Array.isArray(obj.items)) scanContainer(obj.items, suggestedCat);
+      if (Array.isArray(obj.splits)) scanContainer(obj.splits, suggestedCat);
+
+      if (obj.categoryBuckets && typeof obj.categoryBuckets === "object") {
+        Object.keys(obj.categoryBuckets).forEach((k) => {
+          const cleanName = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+          scanContainer(obj.categoryBuckets[k], cleanName);
+        });
+      }
+
+      if (obj.categories && typeof obj.categories === "object" && !Array.isArray(obj.categories)) {
+        Object.keys(obj.categories).forEach((catName) => {
+          scanContainer(obj.categories[catName], catName);
+        });
+      }
+
+      if (obj.state && typeof obj.state === "object") {
+        scanContainer(obj.state, suggestedCat);
+      }
+      if (obj.data && typeof obj.data === "object") {
+        scanContainer(obj.data, suggestedCat);
+      }
+      if (obj.backup && typeof obj.backup === "object") {
+        scanContainer(obj.backup, suggestedCat);
+      }
+    }
+  }
+
+  scanContainer(parsed);
+  return { entriesOut, splitsOut, bucketsOut };
+}
+
 function importBackupFile(event) {
   const file = event?.target?.files?.[0];
   if (!file) return;
@@ -4005,30 +4124,27 @@ function importBackupFile(event) {
       const parsed = JSON.parse(rawText);
       const incomingState = parsed && parsed.state && typeof parsed.state === "object"
         ? parsed.state
-        : parsed;
+        : (parsed && parsed.data && typeof parsed.data === "object" ? parsed.data : parsed);
 
       if (!incomingState || typeof incomingState !== "object") {
         alert("Invalid backup file.");
         return;
       }
 
-      const budget = toSafeNumber(incomingState.monthlyBudget, 10000);
-      const safeBudget = budget >= 0 ? budget : 10000;
+      const { entriesOut, splitsOut, bucketsOut } = collectRecordsFromAnyBackup(parsed);
+      const budget = toSafeNumber(incomingState.monthlyBudget, 0);
+      const safeBudget = budget >= 0 ? budget : 0;
       const budgetsMap = normalizeMonthlyBudgets(incomingState.monthlyBudgets, safeBudget);
-      const currentYM = getTodayISO().slice(0, 7);
-      if (!Object.prototype.hasOwnProperty.call(budgetsMap, currentYM) && incomingState.setupDone) {
-        budgetsMap[currentYM] = safeBudget;
-      }
 
       appState = sanitizeStateBeforeSave({
         ...incomingState,
-        setupDone: Boolean(incomingState.setupDone),
+        setupDone: true,
         monthlyBudget: safeBudget,
         monthlyBudgets: budgetsMap,
         categoryBudgets: isSafePlainRecord(incomingState.categoryBudgets) ? incomingState.categoryBudgets : {},
-        entries: Array.isArray(incomingState.entries) ? incomingState.entries : [],
-        splits: Array.isArray(incomingState.splits) ? incomingState.splits : [],
-        categoryBuckets: isSafePlainRecord(incomingState.categoryBuckets) ? incomingState.categoryBuckets : {},
+        entries: entriesOut,
+        splits: splitsOut,
+        categoryBuckets: bucketsOut,
         prefs: isSafePlainRecord(incomingState.prefs) ? incomingState.prefs : getAppPrefs(),
         yearlyArchives: isSafePlainRecord(incomingState.yearlyArchives) ? incomingState.yearlyArchives : {}
       });
@@ -4043,13 +4159,20 @@ function importBackupFile(event) {
 
       activeHisaabCategory = null;
       _pendingCategoryBudgetName = null;
+      const setupModalEl = document.getElementById("setupModal");
+      if (setupModalEl) {
+        setupModalEl.classList.remove("open", "active", "show");
+        setupModalEl.style.display = "none";
+      }
+
       applyPreferencesUI();
       populateYears();
+      switchAppSection("hisaab");
       renderSimpleDailyTable();
       renderApp();
       renderHisaabCategoryHub();
       renderSplitSection();
-      alert("Backup successfully restore ho gaya.");
+      alert(`Backup restore ho gaya (${entriesOut.length} entries, ${splitsOut.length} splits).`);
     } catch (err) {
       console.error("Backup restore failed:", err);
       alert("Backup file padhne mein error aaya. Kripya sahi .json file chunein.");
