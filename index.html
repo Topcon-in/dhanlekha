@@ -6904,6 +6904,316 @@ document.addEventListener("DOMContentLoaded", () => {
   window.shareDhanLekhaPdf = () => triggerScreenPdf(null);
   window.openPdfPreviewModal = () => triggerScreenPdf(null);
 })();
+  (function installViewAccurateDhanLekhaPdf() {
+  function parseAmtNum(v) {
+    if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : NaN;
+    const c = String(v ?? "").replace(/[^0-9.-]/g, "");
+    const n = Number(c);
+    return Number.isFinite(n) && n > 0 ? n : NaN;
+  }
+
+  function detectActivePeriodMode() {
+    const tabYearly = document.getElementById("tabYearly");
+    const tabMonthly = document.getElementById("tabMonthly");
+    const tabToday = document.getElementById("tabToday");
+    const yearWrap = document.getElementById("yearFilterWrap");
+    const monthWrap = document.getElementById("monthFilterWrap");
+
+    if (tabYearly && tabYearly.classList.contains("active")) return "yearly";
+    if (tabMonthly && tabMonthly.classList.contains("active")) return "monthly";
+    if (tabToday && tabToday.classList.contains("active")) return "today";
+
+    if (yearWrap && window.getComputedStyle(yearWrap).display !== "none") return "yearly";
+    if (monthWrap && window.getComputedStyle(monthWrap).display !== "none") return "monthly";
+
+    if (typeof currentView === "string" && currentView) return currentView;
+    return "today";
+  }
+
+  function normalizeRowForViewPdf(item, fallbackCat = "General", fallbackType = "") {
+    if (!item || typeof item !== "object") return null;
+    const amt = parseAmtNum(item.amount ?? item.amt ?? item.value ?? item.price ?? item.total);
+    if (!Number.isFinite(amt)) return null;
+
+    const rawType = String(item.type ?? item.txnType ?? item.entryType ?? fallbackType).toLowerCase();
+    const type = rawType.includes("inc") || rawType === "credit" || rawType === "+" ? "income" : "expense";
+
+    const rawDate = String(item.date ?? item.createdDate ?? item.txnDate ?? "").trim();
+    const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : "No Date";
+
+    const category = String(
+      item.category ?? item.cat ?? item.categoryName ?? fallbackCat ?? "General"
+    ).trim() || "General";
+
+    const workspaceCategory = String(
+      item.workspaceCategory ?? (fallbackCat && fallbackCat !== "General" ? fallbackCat : "")
+    ).trim();
+
+    const paymentMode = String(item.paymentMode ?? item.mode ?? item.payMode ?? "Cash").trim() || "Cash";
+    const rawNote = String(item.note ?? item.notes ?? item.remark ?? item.source ?? item.title ?? "").trim();
+    const note = rawNote && rawNote !== "--------" ? rawNote : "-";
+
+    return { date, category, workspaceCategory, type, paymentMode, note, amount: amt };
+  }
+
+  function filterByActiveScreenPeriod(rows, mode, activeCat) {
+    const todayIso = typeof getTodayISO === "function" ? getTodayISO() : new Date().toISOString().slice(0, 10);
+    const selectedMonth = (document.getElementById("monthPicker")?.value || todayIso.slice(0, 7)).trim();
+    const selectedYear = (document.getElementById("yearPicker")?.value || todayIso.slice(0, 4)).trim();
+
+    return rows.filter((r) => {
+      if (mode === "yearly") {
+        return selectedYear ? r.date.startsWith(selectedYear + "-") : true;
+      }
+      if (mode === "monthly") {
+        return selectedMonth ? r.date.startsWith(selectedMonth) : true;
+      }
+      if (mode === "today") {
+        return r.date === todayIso;
+      }
+      return true;
+    });
+  }
+
+  function collectActiveViewRecordsForPdf(forceCategory = null) {
+    const activeSection = document.querySelector(".dl-section.active-section");
+    const sectionId = activeSection ? activeSection.id : "section-hisaab";
+
+    if (sectionId === "section-split") {
+      const splits = Array.isArray(window.appState?.splits) ? window.appState.splits : [];
+      const statusFilter = document.getElementById("splitStatusFilter")?.value || "all";
+      const searchQ = (document.getElementById("splitSearchInput")?.value || "").trim().toLowerCase();
+
+      const splitRows = splits
+        .filter((s) => {
+          if (statusFilter === "unsettled" && s.settled) return false;
+          if (statusFilter === "settled" && !s.settled) return false;
+          if (searchQ) {
+            const hay = `${s.person || ""} ${s.note || ""} ${s.date || ""}`.toLowerCase();
+            if (!hay.includes(searchQ)) return false;
+          }
+          return true;
+        })
+        .map((s) => ({
+          date: /^\d{4}-\d{2}-\d{2}/.test(String(s.date || "")) ? String(s.date).slice(0, 10) : "No Date",
+          category: s.settled ? "Split (Settled)" : "Split (Open)",
+          workspaceCategory: "Split",
+          type: s.direction === "owed_to_me" ? "income" : "expense",
+          paymentMode: "Split",
+          note: `${s.person || "Member"}${s.note ? " — " + s.note : ""}`,
+          amount: parseAmtNum(s.amount) || 0
+        }))
+        .filter((r) => r.amount > 0);
+
+      return { rows: splitRows, label: "Split Section" };
+    }
+
+    const activeCat =
+      forceCategory ||
+      (typeof activeHisaabCategory !== "undefined" && activeHisaabCategory && activeHisaabCategory !== "all"
+        ? String(activeHisaabCategory)
+        : "");
+
+    const rawPool = [];
+    const seen = new Set();
+
+    function pushUnique(raw, hintCat, hintType) {
+      const rec = normalizeRowForViewPdf(raw, hintCat, hintType);
+      if (!rec) return;
+      const key = `${rec.date}|${rec.type}|${rec.amount}|${rec.category}|${rec.workspaceCategory}|${rec.paymentMode}|${rec.note}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      rawPool.push(rec);
+    }
+
+    (Array.isArray(window.appState?.entries) ? window.appState.entries : []).forEach((e) => {
+      pushUnique(e, e?.category || "General", e?.type || "");
+    });
+
+    const buckets = window.appState?.categoryBuckets && typeof window.appState.categoryBuckets === "object"
+      ? window.appState.categoryBuckets
+      : {};
+    Object.keys(buckets).forEach((k) => {
+      const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+      const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+      arr.forEach((e) => pushUnique(e, e?.category || cleanCat, e?.type || ""));
+    });
+
+    let rows = rawPool;
+
+    if (activeCat) {
+      const lowCat = activeCat.toLowerCase();
+      rows = rows.filter(
+        (r) => r.category.toLowerCase() === lowCat || (r.workspaceCategory && r.workspaceCategory.toLowerCase() === lowCat)
+      );
+    } else {
+      const catFilterSel = document.getElementById("categoryFilterSelect")?.value || "all";
+      if (catFilterSel && catFilterSel !== "all") {
+        const lowSel = catFilterSel.toLowerCase();
+        rows = rows.filter(
+          (r) => r.category.toLowerCase() === lowSel || (r.workspaceCategory && r.workspaceCategory.toLowerCase() === lowSel)
+        );
+      }
+    }
+
+    const typeFilter = document.getElementById("typeFilterSelect")?.value || "all";
+    if (typeFilter === "income" || typeFilter === "expense") {
+      rows = rows.filter((r) => r.type === typeFilter);
+    }
+
+    const searchQ = (document.getElementById("searchEntryInput")?.value || "").trim().toLowerCase();
+    if (searchQ) {
+      rows = rows.filter((r) =>
+        `${r.date} ${r.category} ${r.paymentMode} ${r.note} ${r.amount}`.toLowerCase().includes(searchQ)
+      );
+    }
+
+    const mode = detectActivePeriodMode();
+    rows = filterByActiveScreenPeriod(rows, mode, activeCat);
+
+    rows.sort((a, b) => {
+      const da = /^\d{4}-\d{2}-\d{2}/.test(a.date) ? a.date : "9999-99-99";
+      const db = /^\d{4}-\d{2}-\d{2}/.test(b.date) ? b.date : "9999-99-99";
+      return da.localeCompare(db);
+    });
+
+    const selectedYear = document.getElementById("yearPicker")?.value || new Date().getFullYear();
+    const selectedMonth = document.getElementById("monthPicker")?.value || "";
+    const periodLabel = mode === "yearly" ? `Yearly (${selectedYear})` : mode === "monthly" ? `Monthly (${selectedMonth})` : "Today";
+    const label = activeCat ? `${activeCat} — ${periodLabel}` : periodLabel;
+
+    return { rows, label };
+  }
+
+  function escS(s) {
+    if (typeof escapeHTML === "function") return escapeHTML(s);
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtS(n) {
+    if (typeof formatINR === "function") return formatINR(n);
+    return "₹" + Number(n || 0).toLocaleString("en-IN");
+  }
+
+  function todayS() {
+    if (typeof getTodayISO === "function") return getTodayISO();
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function buildMonthPagedHtml(titleText, subtitleText, rows) {
+    const monthMap = new Map();
+    rows.forEach((r) => {
+      const ym = /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : "No Date";
+      if (!monthMap.has(ym)) monthMap.set(ym, []);
+      monthMap.get(ym).push(r);
+    });
+
+    const pages = (monthMap.size ? Array.from(monthMap.entries()) : [["No Records", []]]).map(([ym, list], idx) => {
+      let inc = 0;
+      let exp = 0;
+      list.forEach((it) => {
+        if (it.type === "income") inc += it.amount;
+        else exp += it.amount;
+      });
+
+      const bodyRows = list.length
+        ? list.map((it) => {
+            const isInc = it.type === "income";
+            return `<tr>
+              <td>${escS(it.date)}</td>
+              <td>${escS(it.category)}</td>
+              <td>${escS(isInc ? "Income" : "Expense")}</td>
+              <td>${escS(it.paymentMode)}</td>
+              <td>${escS(it.note)}</td>
+              <td style="text-align:right;font-weight:700;color:${isInc ? "#047857" : "#b91c1c"};">
+                ${isInc ? "+" : "-"}${escS(fmtS(it.amount))}
+              </td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:16px;">No records found for this view.</td></tr>`;
+
+      return `<section class="dl-view-page" style="${idx > 0 ? "page-break-before:always;break-before:page;" : ""}padding:16px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:18px;font-weight:800;color:#0f172a;">${escS(titleText)}</div>
+            <div style="font-size:12px;color:#475569;">${escS(subtitleText)}</div>
+          </div>
+          <div style="font-size:13.5px;font-weight:800;background:#e2e8f0;color:#0f172a;padding:4px 10px;border-radius:6px;">
+            Month: ${escS(ym)}
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px;">
+          <span><strong>Records:</strong> ${list.length}</span>
+          <span style="color:#047857;"><strong>Income:</strong> ${escS(fmtS(inc))}</span>
+          <span style="color:#b91c1c;"><strong>Expense:</strong> ${escS(fmtS(exp))}</span>
+          <span><strong>Net:</strong> ${escS(fmtS(inc - exp))}</span>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Date</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Category</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Type</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Mode</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Details</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:right;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </section>`;
+    }).join("");
+
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>${escS(titleText)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        body { margin: 0; background: #fff; color: #0f172a; }
+        th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; word-break: break-word; }
+        tr { break-inside: avoid; page-break-inside: avoid; }
+        @media print { .no-print-bar { display: none !important; } .dl-view-page { padding: 0 !important; } }
+      </style></head><body>
+      <div class="no-print-bar" style="padding:10px 16px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span style="font-size:13px;">Select <strong>Save as PDF</strong> to download & view your report.</span>
+        <button onclick="window.print()" style="padding:7px 14px;border:none;border-radius:8px;background:#10b981;color:#052e16;font-weight:700;cursor:pointer;">Save / Download PDF</button>
+      </div>
+      ${pages}
+      <script>window.addEventListener("load", () => setTimeout(() => { try { window.print(); } catch (e) {} }, 250));<\/script>
+    </body></html>`;
+  }
+
+  function runViewAccuratePdf(forcedCat = null) {
+    const { rows, label } = collectActiveViewRecordsForPdf(forcedCat);
+    const html = buildMonthPagedHtml(
+      `DhanLekha — ${label}`,
+      `Generated ${todayS()} | Month-wise Pages`,
+      rows
+    );
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, "_blank");
+    if (!win) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `DhanLekha-${todayS()}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  window.getAllDhanLekhaEntriesForPdf = (cat) => collectActiveViewRecordsForPdf(cat).rows;
+  window.downloadDhanLekhaPdf = () => runViewAccuratePdf(null);
+  window.downloadCategoryReportPdf = () => runViewAccuratePdf(typeof activeHisaabCategory !== "undefined" ? activeHisaabCategory : null);
+  window.shareSplitReportPdf = () => runViewAccuratePdf(null);
+  window.shareDhanLekhaPdf = () => runViewAccuratePdf(null);
+  window.openPdfPreviewModal = () => runViewAccuratePdf(null);
+})();
 </script>
 </body>
 </html>
