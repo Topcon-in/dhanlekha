@@ -8345,6 +8345,44 @@ document.addEventListener("DOMContentLoaded", () => {
     if (v === "yearly") scheduleCatYearlySync();
   };
 })();
+  (function disableStartupMonthlyBudgetOnly() {
+  function hideStartupSetupModalIfNotCategoryFlow() {
+    const isCategoryBudgetFlow =
+      typeof _pendingCategoryBudgetName !== "undefined" && Boolean(_pendingCategoryBudgetName);
+    if (isCategoryBudgetFlow) return;
+
+    const modal = document.getElementById("setupModal");
+    if (modal) {
+      modal.classList.remove("open", "active", "show");
+      modal.style.setProperty("display", "none", "important");
+    }
+  }
+
+  const origOpenBudgetModal =
+    typeof window.openBudgetModal === "function" ? window.openBudgetModal : null;
+
+  window.openBudgetModal = function guardedOpenBudgetModal() {
+    const isCategoryBudgetFlow =
+      typeof _pendingCategoryBudgetName !== "undefined" && Boolean(_pendingCategoryBudgetName);
+    if (!isCategoryBudgetFlow) {
+      hideStartupSetupModalIfNotCategoryFlow();
+      return;
+    }
+    if (origOpenBudgetModal) {
+      origOpenBudgetModal();
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      hideStartupSetupModalIfNotCategoryFlow();
+      setTimeout(hideStartupSetupModalIfNotCategoryFlow, 100);
+    });
+  } else {
+    hideStartupSetupModalIfNotCategoryFlow();
+    setTimeout(hideStartupSetupModalIfNotCategoryFlow, 100);
+  }
+})();
 </script>
 </body>
 </html>
