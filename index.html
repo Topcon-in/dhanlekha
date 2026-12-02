@@ -7778,6 +7778,251 @@ document.addEventListener("DOMContentLoaded", () => {
     if (v === "yearly") scheduleIsolatedYearlyOverride();
   };
 })();
+  (function installExactPerCategoryYearlyRecords() {
+  let _isRenderingYearly = false;
+
+  function cleanCatKey(v) {
+    return String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  }
+
+  function getActiveCategoryName() {
+    if (typeof activeHisaabCategory === "string" && activeHisaabCategory.trim() && activeHisaabCategory !== "all") {
+      return activeHisaabCategory.trim();
+    }
+    return "";
+  }
+
+  function getExactOwnRecordsForCategory(catName) {
+    const clean = String(catName || "").trim();
+    if (!clean) return [];
+
+    const targetSlug = cleanCatKey(clean);
+    const bucketKey = typeof getCategoryBucketKey === "function" ? getCategoryBucketKey(clean) : `cat_${targetSlug}`;
+
+    const collected = [];
+    const seen = new Set();
+
+    function addIfBelongsToCategory(entry, isFromThisBucket) {
+      if (!entry || typeof entry !== "object") return;
+      const ws = String(entry.workspaceCategory || "").trim();
+      const cat = String(entry.category || "").trim();
+
+      if (!isFromThisBucket) {
+        const wsMatches = ws && ws !== "Daily" && cleanCatKey(ws) === targetSlug;
+        const catMatches = (!ws || ws === "Daily") && cleanCatKey(cat) === targetSlug;
+        if (!wsMatches && !catMatches) return;
+      }
+
+      const uniqueKey = String(
+        entry.id ?? `${entry.date || ""}_${entry.type || ""}_${entry.amount || ""}_${entry.note || ""}_${collected.length}`
+      );
+      if (seen.has(uniqueKey)) return;
+      seen.add(uniqueKey);
+
+      collected.push({
+        ...entry,
+        category: clean,
+        workspaceCategory: clean
+      });
+    }
+
+    const buckets = window.appState?.categoryBuckets && typeof window.appState.categoryBuckets === "object"
+      ? window.appState.categoryBuckets
+      : {};
+
+    if (Array.isArray(buckets[bucketKey])) {
+      buckets[bucketKey].forEach((rec) => addIfBelongsToCategory(rec, true));
+    }
+
+    Object.keys(buckets).forEach((k) => {
+      if (k === bucketKey) return;
+      if (cleanCatKey(k.replace(/^cat_/, "")) === targetSlug) {
+        const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+        arr.forEach((rec) => addIfBelongsToCategory(rec, true));
+      }
+    });
+
+    (Array.isArray(window.appState?.entries) ? window.appState.entries : []).forEach((rec) => {
+      addIfBelongsToCategory(rec, false);
+    });
+
+    return collected;
+  }
+
+  function syncYearDropdownToCategoryRecords(catRecords) {
+    const yearSel = document.getElementById("yearPicker");
+    if (!yearSel) return String(new Date().getFullYear());
+
+    const defaultYr = new Date().getFullYear();
+    const yearSet = new Set([defaultYr]);
+
+    catRecords.forEach((item) => {
+      if (item && typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.date)) {
+        const y = Number(item.date.slice(0, 4));
+        if (Number.isInteger(y)) yearSet.add(y);
+      }
+    });
+
+    const sortedYears = Array.from(yearSet).sort((a, b) => b - a);
+    const prevVal = Number(yearSel.value);
+    yearSel.innerHTML = sortedYears.map((y) => `<option value="${y}">${y}</option>`).join("");
+
+    if (prevVal && sortedYears.includes(prevVal)) {
+      yearSel.value = String(prevVal);
+    } else if (catRecords.length > 0 && /^\d{4}-\d{2}-\d{2}/.test(catRecords[0].date)) {
+      yearSel.value = catRecords[0].date.slice(0, 4);
+    } else {
+      yearSel.value = String(defaultYr);
+    }
+
+    return yearSel.value;
+  }
+
+  function renderPerCategoryYearlyOnly() {
+    if (_isRenderingYearly) return;
+
+    const isYearly =
+      (typeof currentView !== "undefined" && currentView === "yearly") ||
+      document.getElementById("tabYearly")?.classList.contains("active");
+
+    if (!isYearly) return;
+
+    const activeCat = getActiveCategoryName();
+    if (!activeCat) return;
+
+    const container = document.getElementById("tableContainer");
+    if (!container) return;
+
+    _isRenderingYearly = true;
+    try {
+      const mWrap = document.getElementById("monthFilterWrap");
+      const yWrap = document.getElementById("yearFilterWrap");
+      if (mWrap) mWrap.style.display = "none";
+      if (yWrap) yWrap.style.display = "inline-block";
+
+      document.getElementById("tabToday")?.classList.remove("active");
+      document.getElementById("tabMonthly")?.classList.remove("active");
+      document.getElementById("tabYearly")?.classList.add("active");
+
+      const ownCategoryRecords = getExactOwnRecordsForCategory(activeCat);
+      const chosenYear = syncYearDropdownToCategoryRecords(ownCategoryRecords);
+      const yearOnlyRecords = ownCategoryRecords.filter(
+        (r) => typeof r.date === "string" && r.date.startsWith(chosenYear + "-")
+      );
+
+      const monthLabels = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+      ];
+
+      const fmtMoney = (n) =>
+        typeof formatINR === "function" ? formatINR(n) : "₹" + Number(n || 0).toLocaleString("en-IN");
+      const escText = (s) =>
+        typeof escapeHTML === "function" ? escapeHTML(s) : String(s ?? "");
+      const numVal = (v) =>
+        typeof toSafeNumber === "function" ? toSafeNumber(v, 0) : Number(v) || 0;
+
+      const budgetAmt =
+        window.appState?.categoryBudgets &&
+        Object.prototype.hasOwnProperty.call(window.appState.categoryBudgets, activeCat)
+          ? numVal(window.appState.categoryBudgets[activeCat])
+          : numVal(window.appState?.monthlyBudget ?? 10000);
+
+      const rowsHtml = monthLabels.map((mName, idx) => {
+        const mm = String(idx + 1).padStart(2, "0");
+        const prefix = `${chosenYear}-${mm}`;
+        const mItems = yearOnlyRecords.filter((rec) => rec.date && rec.date.startsWith(prefix));
+
+        let incTotal = 0;
+        let expTotal = 0;
+        mItems.forEach((rec) => {
+          const amt = numVal(rec.amount);
+          if (rec.type === "income") incTotal += amt;
+          else expTotal += amt;
+        });
+
+        const netTotal = incTotal - expTotal;
+        return `
+          <tr>
+            <td><strong>${escText(mName)} ${escText(chosenYear)}</strong></td>
+            <td>${mItems.length} ${mItems.length === 1 ? "entry" : "entries"}</td>
+            <td>${escText(fmtMoney(budgetAmt))}</td>
+            <td style="color:#34d399; font-weight:700;">${escText(fmtMoney(incTotal))}</td>
+            <td style="color:#f87171; font-weight:700;">${escText(fmtMoney(expTotal))}</td>
+            <td style="font-weight:700; color:${netTotal >= 0 ? "#34d399" : "#f87171"};">${escText(fmtMoney(netTotal))}</td>
+          </tr>
+        `;
+      }).join("");
+
+      container.style.setProperty("display", "block", "important");
+      container.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Month</th>
+              <th>Entries</th>
+              <th>Budget</th>
+              <th>Income</th>
+              <th>Expense</th>
+              <th>Net Balance</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    } finally {
+      _isRenderingYearly = false;
+    }
+  }
+
+  function wireYearlyControls() {
+    const yTab = document.getElementById("tabYearly");
+    if (yTab && !yTab.dataset.dlExactYearlyTab) {
+      yTab.dataset.dlExactYearlyTab = "1";
+      yTab.addEventListener("click", () => {
+        if (typeof currentView !== "undefined") currentView = "yearly";
+        renderPerCategoryYearlyOnly();
+        setTimeout(renderPerCategoryYearlyOnly, 50);
+      });
+    }
+
+    const ySel = document.getElementById("yearPicker");
+    if (ySel && !ySel.dataset.dlExactYearChange) {
+      ySel.dataset.dlExactYearChange = "1";
+      ySel.addEventListener("change", () => {
+        renderPerCategoryYearlyOnly();
+      });
+    }
+  }
+
+  const baseRenderApp = typeof window.renderApp === "function" ? window.renderApp : null;
+  window.renderApp = function exactCategoryRenderApp() {
+    if (baseRenderApp) baseRenderApp();
+    wireYearlyControls();
+    renderPerCategoryYearlyOnly();
+  };
+
+  const baseSwitchView = typeof window.switchView === "function" ? window.switchView : null;
+  window.switchView = function exactCategorySwitchView(viewName) {
+    if (typeof currentView !== "undefined" && viewName) currentView = viewName;
+    if (baseSwitchView) baseSwitchView(viewName);
+    wireYearlyControls();
+    if (viewName === "yearly") {
+      renderPerCategoryYearlyOnly();
+      setTimeout(renderPerCategoryYearlyOnly, 50);
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      wireYearlyControls();
+      renderPerCategoryYearlyOnly();
+    });
+  } else {
+    wireYearlyControls();
+    renderPerCategoryYearlyOnly();
+  }
+})();
 </script>
 </body>
 </html>
