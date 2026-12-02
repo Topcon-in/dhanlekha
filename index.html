@@ -3497,6 +3497,461 @@ function refreshReportsOnly() {
 
   renderReportsSection(repEntries, repBudget, repIncome, repExpense);
 }
+  function normalizeChartRecordItem(item, fallbackCategory = "General") {
+  if (!item || typeof item !== "object") return null;
+  const rawAmount = item.amount ?? item.amt ?? item.value ?? item.price ?? item.total ?? 0;
+  const amount = toSafeNumber(rawAmount, NaN);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const rawType = String(item.type ?? item.txnType ?? item.entryType ?? "").toLowerCase();
+  const type = rawType.includes("inc") || rawType === "credit" || rawType === "+" ? "income" : "expense";
+
+  const rawDate = String(item.date ?? item.createdDate ?? item.txnDate ?? "").trim();
+  const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : getTodayISO();
+
+  const category = String(
+    item.category ?? item.cat ?? item.categoryName ?? item.workspaceCategory ?? fallbackCategory ?? "General"
+  ).trim() || "General";
+
+  const paymentMode = String(item.paymentMode ?? item.mode ?? item.payMode ?? "Cash").trim() || "Cash";
+  const note = String(item.note ?? item.notes ?? item.remark ?? item.source ?? item.title ?? "").trim();
+
+  return {
+    id: String(item.id ?? `${date}_${type}_${amount}_${category}_${note}`),
+    type,
+    amount,
+    date,
+    category,
+    paymentMode,
+    note
+  };
+}
+
+function getLiveChartRecords() {
+  const list = [];
+  const seen = new Set();
+
+  function addRec(raw, fallbackCat = "General") {
+    const rec = normalizeChartRecordItem(raw, fallbackCat);
+    if (!rec) return;
+    const key = `${rec.date}|${rec.type}|${rec.amount}|${rec.category}|${rec.paymentMode}|${rec.note}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(rec);
+  }
+
+  (Array.isArray(appState?.entries) ? appState.entries : []).forEach((e) => {
+    addRec(e, e?.category || "General");
+  });
+
+  const buckets = appState?.categoryBuckets && typeof appState.categoryBuckets === "object"
+    ? appState.categoryBuckets
+    : {};
+  Object.keys(buckets).forEach((k) => {
+    const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+    const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+    arr.forEach((e) => addRec(e, e?.category || cleanCat));
+  });
+
+  list.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return list;
+}
+
+function renderLiveChartsFromCurrentRecords() {
+  try {
+    const records = getLiveChartRecords();
+    const monthInp = document.getElementById("reportMonthPicker");
+    const yearInp = document.getElementById("reportYearPicker");
+
+    if (monthInp) {
+      const selectedYM = monthInp.value || getTodayISO().slice(0, 7);
+      const hasSelectedMonth = records.some((r) => r.date.startsWith(selectedYM));
+      if (!hasSelectedMonth && records.length > 0 && /^\d{4}-\d{2}/.test(records[0].date)) {
+        monthInp.value = records[0].date.slice(0, 7);
+      } else if (!monthInp.value) {
+        monthInp.value = selectedYM;
+      }
+    }
+
+    if (yearInp) {
+      const selectedY = yearInp.value || String(new Date().getFullYear());
+      const hasSelectedYear = records.some((r) => r.date.startsWith(selectedY + "-"));
+      if (!hasSelectedYear && records.length > 0 && /^\d{4}-\d{2}/.test(records[0].date)) {
+        yearInp.value = records[0].date.slice(0, 4);
+      } else if (!yearInp.value) {
+        yearInp.value = selectedY;
+      }
+    }
+
+    const activeYM = (monthInp && monthInp.value) || getTodayISO().slice(0, 7);
+    const activeYear = (yearInp && yearInp.value) || String(new Date().getFullYear());
+    const isYearly = Boolean(yearInp && yearInp.style.display !== "none");
+
+    const periodRecords = records.filter((r) =>
+      isYearly ? r.date.startsWith(activeYear + "-") : r.date.startsWith(activeYM)
+    );
+    const chartPool = periodRecords.length > 0 ? periodRecords : records;
+
+    const expenseByCat = {};
+    const incomeByCat = {};
+    let totalInc = 0;
+    let totalExp = 0;
+
+    chartPool.forEach((r) => {
+      if (r.type === "income") {
+        totalInc += r.amount;
+        incomeByCat[r.category] = (incomeByCat[r.category] || 0) + r.amount;
+      } else {
+        totalExp += r.amount;
+        expenseByCat[r.category] = (expenseByCat[r.category] || 0) + r.amount;
+      }
+    });
+
+    const donutEl = document.getElementById("reportDonutContainer");
+    if (donutEl) {
+      const expEntries = Object.entries(expenseByCat).sort((a, b) => b[1] - a[1]);
+      donutEl.innerHTML = expEntries.length
+        ? expEntries.map(([cat, amt]) => {
+            const pct = totalExp > 0 ? ((amt / totalExp) * 100).toFixed(1) : "0.0";
+            return `<div style="min-width:150px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);">
+              <div style="font-size:12.5px; color:var(--muted);">${escapeHTML(cat)}</div>
+              <div style="font-size:16px; font-weight:700; color:#f87171;">${escapeHTML(formatINR(amt))}</div>
+              <div style="font-size:11.5px; color:var(--muted);">${pct}% of Expense</div>
+            </div>`;
+          }).join("")
+        : `<div class="empty-state">No expense records for current view.</div>`;
+    }
+
+    const incDonutEl = document.getElementById("reportIncomeDonutContainer");
+    if (incDonutEl) {
+      const incEntries = Object.entries(incomeByCat).sort((a, b) => b[1] - a[1]);
+      incDonutEl.innerHTML = incEntries.length
+        ? incEntries.map(([cat, amt]) => {
+            const pct = totalInc > 0 ? ((amt / totalInc) * 100).toFixed(1) : "0.0";
+            return `<div style="min-width:150px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);">
+              <div style="font-size:12.5px; color:var(--muted);">${escapeHTML(cat)}</div>
+              <div style="font-size:16px; font-weight:700; color:#34d399;">${escapeHTML(formatINR(amt))}</div>
+              <div style="font-size:11.5px; color:var(--muted);">${pct}% of Income</div>
+            </div>`;
+          }).join("")
+        : `<div class="empty-state">No income records for current view.</div>`;
+    }
+
+    const compEl = document.getElementById("reportComparisonContainer");
+    if (compEl) {
+      const maxVal = Math.max(totalInc, totalExp, 1);
+      const incPct = Math.min(100, Math.round((totalInc / maxVal) * 100));
+      const expPct = Math.min(100, Math.round((totalExp / maxVal) * 100));
+      compEl.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px;">
+              <span>Income</span><strong>${escapeHTML(formatINR(totalInc))}</strong>
+            </div>
+            <div style="height:10px; border-radius:999px; background:var(--surface-2); overflow:hidden;">
+              <div style="height:100%; width:${incPct}%; background:#10b981;"></div>
+            </div>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px;">
+              <span>Expense</span><strong>${escapeHTML(formatINR(totalExp))}</strong>
+            </div>
+            <div style="height:10px; border-radius:999px; background:var(--surface-2); overflow:hidden;">
+              <div style="height:100%; width:${expPct}%; background:#ef4444;"></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const trendEl = document.getElementById("reportSixMonthTrendContainer");
+    if (trendEl) {
+      const monthMap = new Map();
+      records.forEach((r) => {
+        const ym = /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : "No Date";
+        if (!monthMap.has(ym)) monthMap.set(ym, { inc: 0, exp: 0 });
+        const bucket = monthMap.get(ym);
+        if (r.type === "income") bucket.inc += r.amount;
+        else bucket.exp += r.amount;
+      });
+      const sortedMonths = Array.from(monthMap.entries()).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 6);
+      trendEl.innerHTML = sortedMonths.length
+        ? `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px;">` +
+          sortedMonths.map(([ym, vals]) => `
+            <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);">
+              <div style="font-weight:700; font-size:13px; margin-bottom:4px;">${escapeHTML(ym)}</div>
+              <div style="font-size:12px; color:#34d399;">In: ${escapeHTML(formatINR(vals.inc))}</div>
+              <div style="font-size:12px; color:#f87171;">Out: ${escapeHTML(formatINR(vals.exp))}</div>
+            </div>
+          `).join("") +
+          `</div>`
+        : `<div class="empty-state">No records available for trend chart.</div>`;
+    }
+  } catch (err) {
+    console.error("Live chart render error:", err);
+  }
+}
+
+window.refreshReportsOnly = renderLiveChartsFromCurrentRecords;
+  (function installUniversalDhanLekhaPdfEverywhere() {
+  function parseAmtStrict(val) {
+    if (typeof val === "number") return Number.isFinite(val) && val > 0 ? val : NaN;
+    const cleaned = String(val ?? "").replace(/[^0-9.-]/g, "");
+    const num = Number(cleaned);
+    return Number.isFinite(num) && num > 0 ? num : NaN;
+  }
+
+  function normalizeAnyPdfRow(item, fallbackCategory = "General", fallbackType = "") {
+    if (!item || typeof item !== "object") return null;
+    const amt = parseAmtStrict(item.amount ?? item.amt ?? item.value ?? item.price ?? item.total);
+    if (!Number.isFinite(amt)) return null;
+
+    const rawType = String(item.type ?? item.txnType ?? item.entryType ?? fallbackType).toLowerCase();
+    const type = rawType.includes("inc") || rawType === "credit" || rawType === "+" ? "income" : "expense";
+
+    const rawDate = String(item.date ?? item.createdDate ?? item.txnDate ?? "").trim();
+    const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : "No Date";
+
+    const category = String(
+      item.category ?? item.cat ?? item.categoryName ?? item.workspaceCategory ?? fallbackCategory ?? "General"
+    ).trim() || "General";
+
+    const paymentMode = String(item.paymentMode ?? item.mode ?? item.payMode ?? "Cash").trim() || "Cash";
+    const rawNote = String(item.note ?? item.notes ?? item.remark ?? item.source ?? item.title ?? "").trim();
+    const note = rawNote && rawNote !== "--------" ? rawNote : "-";
+
+    return {
+      date,
+      category,
+      type,
+      paymentMode,
+      note,
+      amount: amt
+    };
+  }
+
+  function collectAllRecordsIncludingOldBackup(filterCategory = null) {
+    const out = [];
+    const seen = new Set();
+
+    function pushRow(raw, catHint, typeHint) {
+      const rec = normalizeAnyPdfRow(raw, catHint, typeHint);
+      if (!rec) return;
+      if (filterCategory && rec.category.toLowerCase() !== String(filterCategory).toLowerCase()) return;
+      const key = `${rec.date}|${rec.type}|${rec.amount}|${rec.category}|${rec.paymentMode}|${rec.note}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(rec);
+    }
+
+    function readStateObj(st) {
+      if (!st || typeof st !== "object") return;
+      if (Array.isArray(st.entries)) {
+        st.entries.forEach((e) => pushRow(e, e?.category || "General", e?.type || ""));
+      }
+      if (st.categoryBuckets && typeof st.categoryBuckets === "object") {
+        Object.keys(st.categoryBuckets).forEach((k) => {
+          const catName = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+          const arr = Array.isArray(st.categoryBuckets[k]) ? st.categoryBuckets[k] : [];
+          arr.forEach((e) => pushRow(e, e?.category || catName, e?.type || ""));
+        });
+      }
+      if (Array.isArray(st.splits)) {
+        st.splits.forEach((s) => {
+          if (!s || typeof s !== "object") return;
+          pushRow(
+            {
+              date: s.date || "",
+              category: s.settled ? "Split (Settled)" : "Split (Open)",
+              type: s.direction === "owed_to_me" ? "income" : "expense",
+              paymentMode: "Split",
+              note: `${s.person || "Member"}${s.note ? " — " + s.note : ""}`,
+              amount: s.amount
+            },
+            "Split",
+            ""
+          );
+        });
+      }
+    }
+
+    readStateObj(window.appState);
+
+    try {
+      const keysToCheck = [
+        typeof BACKUP_SNAPSHOT_KEY !== "undefined" ? BACKUP_SNAPSHOT_KEY : "dhanlekha_backup_snapshot_v1",
+        typeof STORAGE_KEY !== "undefined" ? STORAGE_KEY : "dhanlekha_offline_v1"
+      ];
+      keysToCheck.forEach((k) => {
+        const raw = localStorage.getItem(k);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        const st = parsed && parsed.state && typeof parsed.state === "object"
+          ? parsed.state
+          : (parsed && parsed.data && typeof parsed.data === "object" ? parsed.data : parsed);
+        readStateObj(st);
+      });
+    } catch (e) {
+      console.error("PDF localStorage read error:", e);
+    }
+
+    out.sort((a, b) => {
+      const da = /^\d{4}-\d{2}-\d{2}/.test(a.date) ? a.date : "9999-99-99";
+      const db = /^\d{4}-\d{2}-\d{2}/.test(b.date) ? b.date : "9999-99-99";
+      return da.localeCompare(db);
+    });
+
+    return out;
+  }
+
+  function safeMoneyText(n) {
+    if (typeof formatINR === "function") return formatINR(n);
+    return "₹" + Number(n || 0).toLocaleString("en-IN");
+  }
+
+  function safeEsc(str) {
+    if (typeof escapeHTML === "function") return escapeHTML(str);
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function safeTodayStr() {
+    if (typeof getTodayISO === "function") return getTodayISO();
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function buildMonthPagedDocument(titleText, subtitleText, rows) {
+    const groups = new Map();
+    rows.forEach((r) => {
+      const ym = /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : "No Date";
+      if (!groups.has(ym)) groups.set(ym, []);
+      groups.get(ym).push(r);
+    });
+
+    const pages = (groups.size ? Array.from(groups.entries()) : [["All Records", []]]).map(([ym, list], idx) => {
+      let inc = 0;
+      let exp = 0;
+      list.forEach((it) => {
+        if (it.type === "income") inc += it.amount;
+        else exp += it.amount;
+      });
+
+      const trHtml = list.length
+        ? list.map((it) => {
+            const isInc = it.type === "income";
+            return `<tr>
+              <td>${safeEsc(it.date)}</td>
+              <td>${safeEsc(it.category)}</td>
+              <td>${safeEsc(isInc ? "Income" : "Expense")}</td>
+              <td>${safeEsc(it.paymentMode)}</td>
+              <td>${safeEsc(it.note)}</td>
+              <td style="text-align:right;font-weight:700;color:${isInc ? "#047857" : "#b91c1c"};">
+                ${isInc ? "+" : "-"}${safeEsc(safeMoneyText(it.amount))}
+              </td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:16px;">No records in this month.</td></tr>`;
+
+      return `<section class="dl-month-page" style="${idx > 0 ? "page-break-before:always;break-before:page;" : ""}padding:16px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:18px;font-weight:800;color:#0f172a;">${safeEsc(titleText)}</div>
+            <div style="font-size:12px;color:#475569;">${safeEsc(subtitleText)}</div>
+          </div>
+          <div style="font-size:13.5px;font-weight:800;background:#e2e8f0;color:#0f172a;padding:4px 10px;border-radius:6px;">
+            Month: ${safeEsc(ym)}
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px;">
+          <span><strong>Records:</strong> ${list.length}</span>
+          <span style="color:#047857;"><strong>Income:</strong> ${safeEsc(safeMoneyText(inc))}</span>
+          <span style="color:#b91c1c;"><strong>Expense:</strong> ${safeEsc(safeMoneyText(exp))}</span>
+          <span><strong>Net:</strong> ${safeEsc(safeMoneyText(inc - exp))}</span>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Date</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Category</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Type</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Mode</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Details</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:right;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${trHtml}</tbody>
+        </table>
+      </section>`;
+    }).join("");
+
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>${safeEsc(titleText)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        body { margin: 0; background: #fff; color: #0f172a; }
+        th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; word-break: break-word; }
+        tr { break-inside: avoid; page-break-inside: avoid; }
+        @media print { .no-print-bar { display: none !important; } .dl-month-page { padding: 0 !important; } }
+      </style></head><body>
+      <div class="no-print-bar" style="padding:10px 16px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span style="font-size:13px;">Choose <strong>Save as PDF</strong> to download & view your PDF.</span>
+        <button onclick="window.print()" style="padding:7px 14px;border:none;border-radius:8px;background:#10b981;color:#052e16;font-weight:700;cursor:pointer;">Save / Download PDF</button>
+      </div>
+      ${pages}
+      <script>window.addEventListener("load", () => setTimeout(() => { try { window.print(); } catch (e) {} }, 250));<\/script>
+    </body></html>`;
+  }
+
+  function launchDirectPdf(titleText, subtitleText, rows) {
+    const html = buildMonthPagedDocument(titleText, subtitleText, rows);
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, "_blank");
+    if (!win) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `DhanLekha-Report-${safeTodayStr()}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  function fullDownloadPdf() {
+    const rows = collectAllRecordsIncludingOldBackup(null);
+    launchDirectPdf("DhanLekha — Complete Statement", `Generated ${safeTodayStr()} | Month-wise Pages`, rows);
+  }
+
+  function fullCategoryPdf() {
+    const cat = typeof activeHisaabCategory !== "undefined" && activeHisaabCategory ? activeHisaabCategory : null;
+    const rows = collectAllRecordsIncludingOldBackup(cat);
+    launchDirectPdf(`DhanLekha — ${cat || "All Categories"}`, `Generated ${safeTodayStr()} | Month-wise Pages`, rows);
+  }
+
+  function fullSplitPdf() {
+    const splits = Array.isArray(window.appState?.splits) ? window.appState.splits : [];
+    const rows = splits.map((s) => ({
+      date: /^\d{4}-\d{2}-\d{2}/.test(String(s.date || "")) ? String(s.date).slice(0, 10) : "No Date",
+      category: s.settled ? "Split (Settled)" : "Split (Open)",
+      type: s.direction === "owed_to_me" ? "income" : "expense",
+      paymentMode: "Split",
+      note: `${s.person || "Member"}${s.note ? " — " + s.note : ""}`,
+      amount: parseAmtStrict(s.amount) || 0
+    })).filter((r) => r.amount > 0);
+    launchDirectPdf("DhanLekha — Split Report", `Generated ${safeTodayStr()} | Month-wise Pages`, rows);
+  }
+
+  window.getAllDhanLekhaEntriesForPdf = collectAllRecordsIncludingOldBackup;
+  window.downloadDhanLekhaPdf = fullDownloadPdf;
+  window.downloadCategoryReportPdf = fullCategoryPdf;
+  window.shareSplitReportPdf = fullSplitPdf;
+  window.shareDhanLekhaPdf = fullDownloadPdf;
+  window.openPdfPreviewModal = fullDownloadPdf;
+})();
 
 function renderReportsSection(periodEntries, budgetDisplay, totalIncome, totalExpense) {
   syncReportPickers();
