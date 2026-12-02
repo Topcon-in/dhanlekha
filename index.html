@@ -4033,6 +4033,8 @@ function importBackupFile(event) {
         yearlyArchives: isSafePlainRecord(incomingState.yearlyArchives) ? incomingState.yearlyArchives : {}
       });
 
+      ensureCategoryBucketsStore();
+
       const serialized = JSON.stringify(appState);
       localStorage.setItem(STORAGE_KEY, serialized);
       if (hasAnySavedRecords(appState)) {
@@ -4043,6 +4045,7 @@ function importBackupFile(event) {
       _pendingCategoryBudgetName = null;
       applyPreferencesUI();
       populateYears();
+      renderSimpleDailyTable();
       renderApp();
       renderHisaabCategoryHub();
       renderSplitSection();
