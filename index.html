@@ -1950,13 +1950,22 @@ function closeSafeResetModal() {
 }
 
 function confirmSafeReset() {
- const doubleCheck = window.confirm(
-  "Final confirmation: Are you sure you want to reset all data? If you haven't taken a backup yet, click 'Download Backup First'."
-);
+  const doubleCheck = window.confirm(
+    "Final confirmation: Are you sure you want to reset all data? If you haven't taken a backup yet, click 'Download Backup First'."
+  );
   if (!doubleCheck) return;
-
   const defaultBudget = 10000;
   appState = {
+    setupDone: false,
+    monthlyBudget: defaultBudget,
+    monthlyBudgets: {},
+    entries: []
+  };
+  saveState();
+  populateYears();
+  closeSafeResetModal();
+  renderApp();
+}
     setupDone: false,
     monthlyBudget: defaultBudget,
     monthlyBudgets: {},
