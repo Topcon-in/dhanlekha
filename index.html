@@ -1652,6 +1652,24 @@ function renderYearlySummaryTable(containerId = "tableContainer") {
     </table>
   `;
 }
+  function getPdfCombinedRecords(targetCategory = null) {
+  const rawList = typeof getAllDhanLekhaRecords === "function"
+    ? getAllDhanLekhaRecords()
+    : (Array.isArray(appState?.entries) ? appState.entries : []);
+
+  if (!targetCategory || targetCategory === "all") {
+    return rawList;
+  }
+
+  const cleanCat = String(targetCategory).trim().toLowerCase();
+  return rawList.filter((item) => {
+    const ws = String(item.workspaceCategory || "").trim().toLowerCase();
+    const cat = String(item.category || "General").trim().toLowerCase();
+    return ws === cleanCat || cat === cleanCat;
+  });
+}
+
+window.getDhanLekhaPdfRecords = getPdfCombinedRecords;
 function archivePreviousYearSummary(prevYear) {
   if (!prevYear || !Array.isArray(appState.entries)) return null;
   const yearEntries = appState.entries.filter((e) => e.date && e.date.startsWith(`${prevYear}-`));
