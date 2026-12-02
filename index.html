@@ -1480,7 +1480,27 @@ function escapeHTML(str) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+function formatToDDMMYYYY(dateInput) {
+  if (!dateInput) return "";
 
+  const dmyMatch = String(dateInput).trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmyMatch) {
+    const dd = dmyMatch[1].padStart(2, "0");
+    const mm = dmyMatch[2].padStart(2, "0");
+    const yyyy = dmyMatch[3];
+    return `${dd}/${mm}/${yyyy}`;
+  }
+
+  const ymdMatch = String(dateInput).trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (ymdMatch) {
+    const yyyy = ymdMatch[1];
+    const mm = ymdMatch[2].padStart(2, "0");
+    const dd = ymdMatch[3].padStart(2, "0");
+    return `${dd}/${mm}/${yyyy}`;
+  }
+
+  return String(dateInput);
+}
 function archivePreviousYearSummary(prevYear) {
   if (!prevYear || !Array.isArray(appState.entries)) return null;
   const yearEntries = appState.entries.filter((e) => e.date && e.date.startsWith(`${prevYear}-`));
