@@ -1334,7 +1334,30 @@ function setMonthBudgetValue(ym, amount) {
   appState.monthlyBudgets[ym] = cleanAmt;
   appState.monthlyBudget = cleanAmt;
 }
+function getYearlyDisplayBudget(ym) {
+  const activeCat = (typeof activeHisaabCategory !== "undefined" && activeHisaabCategory && activeHisaabCategory !== "all")
+    ? String(activeHisaabCategory)
+    : null;
 
+  if (activeCat) {
+    const catMap = appState && typeof appState.categoryBudgets === "object" && appState.categoryBudgets
+      ? appState.categoryBudgets
+      : {};
+    if (Object.prototype.hasOwnProperty.call(catMap, activeCat)) {
+      const catAmt = Number(catMap[activeCat]);
+      if (Number.isFinite(catAmt) && catAmt > 0) {
+        return formatINR(catAmt);
+      }
+    }
+    return "";
+  }
+
+  const monthVal = typeof getMonthBudgetValue === "function" ? getMonthBudgetValue(ym) : null;
+  if (typeof monthVal === "number" && Number.isFinite(monthVal) && monthVal > 0) {
+    return formatINR(monthVal);
+  }
+  return "";
+}
 const BACKUP_SNAPSHOT_KEY = "dhanlekha_last_good_snapshot_v1";
 
 function hasAnySavedRecords(stateObj) {
@@ -7646,18 +7669,37 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       const net = inc - exp;
-      const monthBudget =
-        activeCat && window.appState?.categoryBudgets && typeof window.appState.categoryBudgets[activeCat] === "number"
-          ? safeNum(window.appState.categoryBudgets[activeCat])
-          : (typeof getMonthBudgetValue === "function" && getMonthBudgetValue(ym) !== null
-              ? getMonthBudgetValue(ym)
-              : safeNum(window.appState?.monthlyBudget ?? 10000));
+     const rawCatBudget =
+        activeCat && window.appState?.categoryBudgets
+          ? window.appState.categoryBudgets[activeCat]
+          : undefined;
+      const rawMonthBudget =
+        typeof getMonthBudgetValue === "function"
+          ? getMonthBudgetValue(ym)
+          : undefined;
+      const hasCatBudget =
+        rawCatBudget !== undefined &&
+        rawCatBudget !== null &&
+        rawCatBudget !== "" &&
+        Number.isFinite(safeNum(rawCatBudget)) &&
+        safeNum(rawCatBudget) > 0;
+      const hasMonthBudget =
+        rawMonthBudget !== undefined &&
+        rawMonthBudget !== null &&
+        rawMonthBudget !== "" &&
+        Number.isFinite(safeNum(rawMonthBudget)) &&
+        safeNum(rawMonthBudget) > 0;
+      const budgetCellHtml = hasCatBudget
+        ? esc(fmt(safeNum(rawCatBudget)))
+        : hasMonthBudget
+        ? esc(fmt(safeNum(rawMonthBudget)))
+        : "";
 
       return `
         <tr>
           <td><strong>${esc(mName)} ${esc(selectedYear)}</strong></td>
           <td>${mEntries.length} ${mEntries.length === 1 ? "entry" : "entries"}</td>
-          <td>${esc(fmt(monthBudget))}</td>
+          <td>${budgetCellHtml}</td>
           <td style="color:#34d399; font-weight:700;">${esc(fmt(inc))}</td>
           <td style="color:#f87171; font-weight:700;">${esc(fmt(exp))}</td>
           <td style="font-weight:700; color:${net >= 0 ? "#34d399" : "#f87171"};">${esc(fmt(net))}</td>
