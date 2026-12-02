@@ -1501,6 +1501,76 @@ function formatToDDMMYYYY(dateInput) {
 
   return String(dateInput);
 }
+  function getAllDhanLekhaRecords() {
+  const seenIds = new Set();
+  const combined = [];
+
+  const pushUnique = (item) => {
+    if (!item || typeof item !== "object") return;
+    const key = item.id !== undefined && item.id !== null
+      ? String(item.id)
+      : `${item.date || ""}|${item.type || ""}|${item.amount || ""}|${item.category || ""}|${item.source || ""}|${item.note || ""}`;
+    if (seenIds.has(key)) return;
+    seenIds.add(key);
+    combined.push(item);
+  };
+
+  if (Array.isArray(appState?.entries)) {
+    appState.entries.forEach(pushUnique);
+  }
+
+  const buckets = appState?.categoryBuckets;
+  if (buckets && typeof buckets === "object") {
+    Object.values(buckets).forEach((arr) => {
+      if (Array.isArray(arr)) {
+        arr.forEach(pushUnique);
+      }
+    });
+  }
+
+  return combined;
+}
+
+function getFilteredRecordsByDatePeriod(options = {}) {
+  const {
+    mode = "yearly", // "today" | "monthly" | "yearly"
+    year = "",
+    month = "", // "YYYY-MM"
+    date = "",  // "YYYY-MM-DD"
+    category = "all",
+    type = "all"
+  } = options;
+
+  const allRecords = getAllDhanLekhaRecords();
+
+  return allRecords.filter((item) => {
+    if (!item || !item.date) return false;
+    const dateStr = String(item.date).trim();
+
+    if (mode === "today") {
+      if (date && dateStr !== date) return false;
+    } else if (mode === "monthly") {
+      if (month && !dateStr.startsWith(month)) return false;
+    } else if (mode === "yearly") {
+      if (year && !dateStr.startsWith(`${String(year)}-`)) return false;
+    }
+
+    const itemCat = String(item.workspaceCategory && item.workspaceCategory !== "Daily"
+      ? item.workspaceCategory
+      : (item.category || "General")).trim();
+
+    if (category && category !== "all" && itemCat.toLowerCase() !== String(category).toLowerCase()) {
+      return false;
+    }
+
+    const itemType = String(item.type || "expense").toLowerCase();
+    if (type && type !== "all" && itemType !== String(type).toLowerCase()) {
+      return false;
+    }
+
+    return true;
+  });
+}
 function archivePreviousYearSummary(prevYear) {
   if (!prevYear || !Array.isArray(appState.entries)) return null;
   const yearEntries = appState.entries.filter((e) => e.date && e.date.startsWith(`${prevYear}-`));
