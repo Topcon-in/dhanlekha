@@ -5603,6 +5603,28 @@ window.downloadDhanLekhaPdf = function () {
     if (cols.length) rows.push(cols);
   });
 
+  if (rows.length === 0) {
+  const rawList =
+    (typeof getAllDhanLekhaRecords === "function"
+      ? getAllDhanLekhaRecords()
+      : (typeof collectAllRecordsIncludingOldBackup === "function"
+          ? collectAllRecordsIncludingOldBackup(null)
+          : []));
+  if (Array.isArray(rawList)) {
+    rawList.forEach((r) => {
+      if (!r || typeof r !== "object") return;
+      const amt = Number(r.amount ?? r.amt ?? r.value ?? 0);
+      rows.push({
+        date: r.date || r.dt || "",
+        category: r.category || r.cat || "General",
+        mode: r.mode || r.paymentMode || r.method || "",
+        note: r.note || r.desc || r.description || r.title || "",
+        amount: Number.isFinite(amt) ? amt : 0,
+        type: r.type || (amt < 0 ? "expense" : "income")
+      });
+    });
+  }
+}
   const ops = [];
   const pageH = 842;
   const topY = (yFromTop) => pageH - yFromTop;
