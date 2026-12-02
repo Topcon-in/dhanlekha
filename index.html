@@ -3947,58 +3947,152 @@ function renderYearlyTable(container, year) {
   const stamp = appState && appState.lastBackupAt ? appState.lastBackupAt : "";
   el.textContent = stamp ? `Last Backup: ${stamp}` : "Last Backup: Never";
 }
-    function exportBackupFile() {
-      const payload = {
-        app: "DhanLekha",
-        version: "1.0",
-        exportedAt: new Date().toISOString(),
-        data: appState
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `DhanLekha_Backup_${getTodayISO()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      appState.lastBackupAt = `${getTodayISO()} ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}`;
-saveState();
-updateLastBackupUI();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+   function buildFullBackupPayload() {
+  const cleanState = sanitizeStateBeforeSave(appState);
+  return {
+    app: "DhanLekha",
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    state: {
+      setupDone: Boolean(cleanState.setupDone),
+      monthlyBudget: toSafeNumber(cleanState.monthlyBudget, 10000),
+      monthlyBudgets: isSafePlainRecord(cleanState.monthlyBudgets) ? cleanState.monthlyBudgets : {},
+      categoryBudgets: isSafePlainRecord(cleanState.categoryBudgets) ? cleanState.categoryBudgets : {},
+      entries: Array.isArray(cleanState.entries) ? cleanState.entries : [],
+      splits: Array.isArray(cleanState.splits) ? cleanState.splits : [],
+      categoryBuckets: isSafePlainRecord(cleanState.categoryBuckets) ? cleanState.categoryBuckets : {},
+      prefs: isSafePlainRecord(cleanState.prefs) ? cleanState.prefs : getAppPrefs(),
+      yearlyArchives: isSafePlainRecord(cleanState.yearlyArchives) ? cleanState.yearlyArchives : {},
+      lastYearRolloverHandled: cleanState.lastYearRolloverHandled || null
     }
+  };
+}
 
-    function importBackupFile(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function (e) {
-        try {
-          const parsed = JSON.parse(e.target.result);
-          const imported = parsed && parsed.data ? parsed.data : parsed;
-          if (!imported || !Array.isArray(imported.entries)) {
-            alert("Invalid DhanLekha backup file. Please select a valid .json backup.");
-            return;
-          }
-        const budget = toSafeNumber(imported.monthlyBudget, 10000);
-      const safeBudget = budget >= 0 ? budget : 10000;
-      appState = {
-        setupDone: true,
-        monthlyBudget: safeBudget,
-        monthlyBudgets: normalizeMonthlyBudgets(imported.monthlyBudgets, safeBudget),
-        entries: imported.entries
-      };
-          saveState();
-          populateYears();
-          renderApp();
-          alert("Backup restored successfully!");
-        } catch (err) {
-          alert("Unable to read file. Please choose a valid JSON backup file.");
-        }
-      };
-      reader.readAsText(file);
-      event.target.value = "";
+function exportBackupFile() {
+  try {
+    appState = sanitizeStateBeforeSave(appState);
+    const payload = buildFullBackupPayload();
+    const jsonText = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `dhanlekha-backup-${getTodayISO()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    appState.lastBackupAt = new Date().toISOString();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+    const statusEl = document.getElementById("lastBackupStatusText");
+    if (statusEl) {
+      statusEl.textContent = `Last Backup: ${getTodayISO()}`;
     }
+  } catch (err) {
+    console.error("Backup export failed:", err);
+    alert("Backup file create karne mein dikkat aayi.");
+  }
+}
+
+function importBackupFile(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const rawText = String(reader.result || "");
+      const parsed = JSON.parse(rawText);
+      const incomingState = parsed && parsed.state && typeof parsed.state === "object"
+        ? parsed.state
+        : parsed;
+
+      if (!incomingState || typeof incomingState !== "object") {
+        alert("Invalid backup file.");
+        return;
+      }
+
+      const budget = toSafeNumber(incomingState.monthlyBudget, 10000);
+      const safeBudget = budget >= 0 ? budget : 10000;
+      const budgetsMap = normalizeMonthlyBudgets(incomingState.monthlyBudgets, safeBudget);
+      const currentYM = getTodayISO().slice(0, 7);
+      if (!Object.prototype.hasOwnProperty.call(budgetsMap, currentYM) && incomingState.setupDone) {
+        budgetsMap[currentYM] = safeBudget;
+      }
+
+      appState = sanitizeStateBeforeSave({
+        ...incomingState,
+        setupDone: Boolean(incomingState.setupDone),
+        monthlyBudget: safeBudget,
+        monthlyBudgets: budgetsMap,
+        categoryBudgets: isSafePlainRecord(incomingState.categoryBudgets) ? incomingState.categoryBudgets : {},
+        entries: Array.isArray(incomingState.entries) ? incomingState.entries : [],
+        splits: Array.isArray(incomingState.splits) ? incomingState.splits : [],
+        categoryBuckets: isSafePlainRecord(incomingState.categoryBuckets) ? incomingState.categoryBuckets : {},
+        prefs: isSafePlainRecord(incomingState.prefs) ? incomingState.prefs : getAppPrefs(),
+        yearlyArchives: isSafePlainRecord(incomingState.yearlyArchives) ? incomingState.yearlyArchives : {}
+      });
+
+      const serialized = JSON.stringify(appState);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      if (hasAnySavedRecords(appState)) {
+        localStorage.setItem(BACKUP_SNAPSHOT_KEY, serialized);
+      }
+
+      activeHisaabCategory = null;
+      _pendingCategoryBudgetName = null;
+      applyPreferencesUI();
+      populateYears();
+      renderApp();
+      renderHisaabCategoryHub();
+      renderSplitSection();
+      alert("Backup successfully restore ho gaya.");
+    } catch (err) {
+      console.error("Backup restore failed:", err);
+      alert("Backup file padhne mein error aaya. Kripya sahi .json file chunein.");
+    } finally {
+      if (event.target) event.target.value = "";
+    }
+  };
+  reader.readAsText(file);
+}
+
+function confirmSafeReset() {
+  const doubleCheck = window.confirm(
+    "Final confirmation: Are you sure you want to reset all data? If you haven't taken a backup yet, click 'Download Backup First'."
+  );
+  if (!doubleCheck) return;
+
+  const defaultBudget = 10000;
+  activeHisaabCategory = null;
+  _pendingCategoryBudgetName = null;
+  appState = {
+    setupDone: false,
+    monthlyBudget: defaultBudget,
+    monthlyBudgets: {},
+    categoryBudgets: {},
+    entries: [],
+    splits: [],
+    categoryBuckets: {},
+    prefs: getAppPrefs(),
+    yearlyArchives: {}
+  };
+
+  try {
+    const serialized = JSON.stringify(appState);
+    localStorage.setItem(STORAGE_KEY, serialized);
+    localStorage.removeItem(BACKUP_SNAPSHOT_KEY);
+  } catch (e) {
+    console.error("Reset storage error:", e);
+  }
+
+  closeSafeResetModal();
+  populateYears();
+  renderApp();
+  renderHisaabCategoryHub();
+  renderSplitSection();
+  openBudgetModal();
+}
 
     function openInfoModal(type) {
       const titleEl = document.getElementById("infoModalTitle");
