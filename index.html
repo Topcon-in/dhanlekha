@@ -1668,6 +1668,37 @@ function renderYearlySummaryTable(containerId = "tableContainer") {
     return ws === cleanCat || cat === cleanCat;
   });
 }
+  function collectAllPdfRows(selectedCategory = null) {
+  let list = [];
+
+  if (typeof window.getDhanLekhaPdfRecords === "function") {
+    list = window.getDhanLekhaPdfRecords(selectedCategory) || [];
+  }
+
+  if (!list.length) {
+    const seen = new Set();
+    const addItem = (row) => {
+      if (!row || typeof row !== "object") return;
+      const k = row.id ?? `${row.date || ""}|${row.type || ""}|${row.amount || ""}|${row.note || ""}|${row.category || ""}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(row);
+      }
+    };
+
+    if (Array.isArray(appState?.entries)) {
+      appState.entries.forEach(addItem);
+    }
+
+    if (appState?.categoryBuckets && typeof appState.categoryBuckets === "object") {
+      Object.values(appState.categoryBuckets).forEach((bucket) => {
+        if (Array.isArray(bucket)) bucket.forEach(addItem);
+      });
+    }
+  }
+
+  return list;
+}
 
 window.getDhanLekhaPdfRecords = getPdfCombinedRecords;
 function archivePreviousYearSummary(prevYear) {
