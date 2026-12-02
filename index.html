@@ -4443,6 +4443,204 @@ function confirmSafeReset() {
       }
       await copyFallback();
     };
+  function getAllDhanLekhaEntriesForPdf(filterCategory = null) {
+  const combined = [];
+  const seenIds = new Set();
+
+  function addItem(item, fallbackCat = "") {
+    if (!item || typeof item !== "object") return;
+    const idKey = String(item.id ?? `${item.date || ""}_${item.amount || ""}_${item.note || ""}_${combined.length}`);
+    if (seenIds.has(idKey)) return;
+    seenIds.add(idKey);
+    const cat = String(item.category || fallbackCat || "General").trim() || "General";
+    if (filterCategory && cat.toLowerCase() !== String(filterCategory).toLowerCase()) return;
+    combined.push({ ...item, category: cat });
+  }
+
+  (Array.isArray(appState?.entries) ? appState.entries : []).forEach((e) => addItem(e, e?.category || "General"));
+
+  const buckets = appState?.categoryBuckets && typeof appState.categoryBuckets === "object" ? appState.categoryBuckets : {};
+  Object.keys(buckets).forEach((k) => {
+    const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+    const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+    arr.forEach((e) => addItem(e, e?.category || cleanCat));
+  });
+
+  combined.sort((a, b) => String(a.date || "0000-00-00").localeCompare(String(b.date || "0000-00-00")));
+  return combined;
+}
+
+function groupEntriesByMonthForPdf(entriesList) {
+  const groups = new Map();
+  entriesList.forEach((item) => {
+    const rawDate = String(item.date || "").trim();
+    const ym = /^\d{4}-\d{2}/.test(rawDate) ? rawDate.slice(0, 7) : "No Date";
+    if (!groups.has(ym)) groups.set(ym, []);
+    groups.get(ym).push(item);
+  });
+  return Array.from(groups.entries());
+}
+
+function buildPagedPdfHtml(titleText, subtitleText, entriesList) {
+  const monthGroups = groupEntriesByMonthForPdf(entriesList);
+  const pagesHtml = (monthGroups.length ? monthGroups : [["All Records", []]]).map(([ym, list], idx) => {
+    let monthIncome = 0;
+    let monthExpense = 0;
+    list.forEach((it) => {
+      const amt = toSafeNumber(it.amount, 0);
+      if (it.type === "income") monthIncome += amt;
+      else monthExpense += amt;
+    });
+
+    const rowsHtml = list.length
+      ? list.map((it) => {
+          const isInc = it.type === "income";
+          return `
+            <tr>
+              <td>${escapeHTML(it.date || "-")}</td>
+              <td>${escapeHTML(it.category || "General")}</td>
+              <td>${escapeHTML(isInc ? "Income" : "Expense")}</td>
+              <td>${escapeHTML(it.paymentMode || "-")}</td>
+              <td>${escapeHTML((it.note && it.note !== "--------" ? it.note : it.source) || "-")}</td>
+              <td style="text-align:right; font-weight:700; color:${isInc ? "#047857" : "#b91c1c"};">
+                ${isInc ? "+" : "-"}${escapeHTML(formatINR(it.amount))}
+              </td>
+            </tr>
+          `;
+        }).join("")
+      : `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:18px;">No records in this month.</td></tr>`;
+
+    return `
+      <section class="dl-pdf-page" style="${idx > 0 ? "page-break-before: always; break-before: page;" : ""} padding: 18px 20px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:12px;">
+          <div>
+            <div style="font-size:18px; font-weight:800; color:#0f172a;">${escapeHTML(titleText)}</div>
+            <div style="font-size:12px; color:#475569;">${escapeHTML(subtitleText)}</div>
+          </div>
+          <div style="font-size:14px; font-weight:800; color:#0f172a; background:#e2e8f0; padding:4px 10px; border-radius:6px;">
+            Month: ${escapeHTML(ym)}
+          </div>
+        </div>
+
+        <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:12px; font-size:12.5px;">
+          <div><strong>Records:</strong> ${list.length}</div>
+          <div style="color:#047857;"><strong>Income:</strong> ${escapeHTML(formatINR(monthIncome))}</div>
+          <div style="color:#b91c1c;"><strong>Expense:</strong> ${escapeHTML(formatINR(monthExpense))}</div>
+          <div><strong>Net:</strong> ${escapeHTML(formatINR(monthIncome - monthExpense))}</div>
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; font-size:12px;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Date</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Category</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Type</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Mode</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Details</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:right;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </section>
+    `;
+  }).join("");
+
+  return `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8" />
+      <title>${escapeHTML(titleText)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        body { margin: 0; background: #ffffff; color: #0f172a; }
+        th, td { border: 1px solid #cbd5e1; padding: 7px 8px; vertical-align: top; word-break: break-word; }
+        tr { break-inside: avoid; page-break-inside: avoid; }
+        @media print {
+          .no-print-bar { display: none !important; }
+          .dl-pdf-page { padding: 0 !important; }
+        }
+      </style>
+    </head>
+    <body>
+      <div class="no-print-bar" style="padding:10px 16px; background:#0f172a; color:#fff; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <span style="font-size:13px;">Select <strong>Save as PDF</strong> in print/save dialog to download the PDF.</span>
+        <button onclick="window.print()" style="padding:7px 14px; border:none; border-radius:8px; background:#10b981; color:#052e16; font-weight:700; cursor:pointer;">Save / Download PDF</button>
+      </div>
+      ${pagesHtml}
+      <script>
+        window.addEventListener("load", () => {
+          setTimeout(() => {
+            try { window.print(); } catch (e) {}
+          }, 250);
+        });
+      <\/script>
+    </body>
+    </html>
+  `;
+}
+
+function triggerDirectPagedPdf(titleText, subtitleText, entriesList) {
+  const htmlDoc = buildPagedPdfHtml(titleText, subtitleText, entriesList);
+  const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const printWin = window.open(blobUrl, "_blank");
+
+  if (!printWin) {
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = `DhanLekha-Report-${getTodayISO()}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    alert("Popup blocked tha, isliye report file download ho gayi hai; ise open karke Save as PDF karein.");
+  }
+
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+}
+
+function _dhanLekhaPagedDownloadPdf() {
+  const entriesList = getAllDhanLekhaEntriesForPdf(null);
+  triggerDirectPagedPdf(
+    "DhanLekha — Statement Report",
+    `Generated on ${getTodayISO()} | Month-wise Pages`,
+    entriesList
+  );
+}
+
+function _dhanLekhaPagedCategoryPdf() {
+  const cat = activeHisaabCategory || null;
+  const entriesList = getAllDhanLekhaEntriesForPdf(cat);
+  triggerDirectPagedPdf(
+    `DhanLekha — ${cat || "Category"} Report`,
+    `Generated on ${getTodayISO()} | Month-wise Pages`,
+    entriesList
+  );
+}
+
+function _dhanLekhaPagedSplitPdf() {
+  const splits = Array.isArray(appState?.splits) ? appState.splits : [];
+  const mappedSplits = splits.map((s) => ({
+    date: s.date || "",
+    category: s.settled ? "Split (Settled)" : "Split (Open)",
+    type: s.direction === "owed_to_me" ? "income" : "expense",
+    paymentMode: "Split",
+    note: `${s.person || "Member"}${s.note ? " — " + s.note : ""}`,
+    amount: s.amount || 0
+  }));
+  triggerDirectPagedPdf(
+    "DhanLekha — Split & Balances Report",
+    `Generated on ${getTodayISO()} | Month-wise Pages`,
+    mappedSplits
+  );
+}
+
+window.downloadDhanLekhaPdf = _dhanLekhaPagedDownloadPdf;
+window.downloadCategoryReportPdf = _dhanLekhaPagedCategoryPdf;
+window.shareSplitReportPdf = _dhanLekhaPagedSplitPdf;
+window.shareDhanLekhaPdf = _dhanLekhaPagedDownloadPdf;
 window.downloadDhanLekhaPdf = function () {
   const esc = (str) =>
     String(str ?? "")
