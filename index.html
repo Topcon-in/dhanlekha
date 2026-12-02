@@ -6569,6 +6569,341 @@ document.addEventListener("DOMContentLoaded", () => {
   window.shareDhanLekhaPdf = () => runContextPdf(null);
   window.openPdfPreviewModal = () => runContextPdf(null);
 })();
+  (function installScreenExactDhanLekhaPdf() {
+  function parseMoneyNum(txt) {
+    if (typeof txt === "number") return Number.isFinite(txt) && txt > 0 ? txt : NaN;
+    const cleaned = String(txt ?? "").replace(/[^0-9.-]/g, "");
+    const n = Number(cleaned);
+    return Number.isFinite(n) && n > 0 ? n : NaN;
+  }
+
+  function isElementTrulyVisible(el) {
+    if (!el) return false;
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const style = window.getComputedStyle(cur);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+        return false;
+      }
+      cur = cur.parentElement;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function extractRowsFromVisibleDomTable(containerId, defaultCategory = "General", isSplitTable = false) {
+    const wrap = document.getElementById(containerId);
+    if (!wrap || !isElementTrulyVisible(wrap)) return null;
+    const trList = Array.from(wrap.querySelectorAll("tbody tr"));
+    if (!trList.length) return [];
+
+    const extracted = [];
+    trList.forEach((tr) => {
+      const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td.innerText || td.textContent || "").trim());
+      if (cells.length < 4) return;
+
+      if (isSplitTable) {
+        const dateCell = cells[0] || "";
+        const personCell = cells[1] || "Member";
+        const dirCell = (cells[2] || "").toLowerCase();
+        const noteCell = cells[3] || "-";
+        const amtCell = cells[4] || "";
+        const amt = parseMoneyNum(amtCell);
+        if (!Number.isFinite(amt)) return;
+        const type = dirCell.includes("owe me") || dirCell.includes("lenden") || dirCell.includes("get") ? "income" : "expense";
+        extracted.push({
+          date: /^\d{4}-\d{2}-\d{2}/.test(dateCell) ? dateCell.slice(0, 10) : "No Date",
+          category: "Split",
+          type,
+          paymentMode: "Split",
+          note: `${personCell}${noteCell && noteCell !== "—" ? " — " + noteCell : ""}`,
+          amount: amt
+        });
+        return;
+      }
+
+      const dateCell = cells[0] || "";
+      const secondCell = cells[1] || "";
+      const thirdCell = cells[2] || "";
+      const fourthCell = cells[3] || "";
+      const fifthCell = cells[4] || "";
+      const sixthCell = cells[5] || "";
+
+      const amtCandidate = parseMoneyNum(fifthCell) || parseMoneyNum(fourthCell) || parseMoneyNum(sixthCell);
+      if (!Number.isFinite(amtCandidate)) return;
+
+      const joinedLower = `${secondCell} ${thirdCell} ${fourthCell} ${fifthCell}`.toLowerCase();
+      const type = joinedLower.includes("income") || joinedLower.includes("+") ? "income" : "expense";
+
+      let category = defaultCategory || "General";
+      let mode = "Cash";
+      let note = "-";
+
+      if (cells.length >= 6) {
+        mode = fourthCell || "Cash";
+        note = thirdCell || "-";
+      } else {
+        mode = fourthCell || "Cash";
+        note = thirdCell || secondCell || "-";
+      }
+
+      extracted.push({
+        date: /^\d{4}-\d{2}-\d{2}/.test(dateCell) ? dateCell.slice(0, 10) : "No Date",
+        category,
+        type,
+        paymentMode: mode,
+        note: note && note !== "--------" ? note : "-",
+        amount: amtCandidate
+      });
+    });
+
+    return extracted;
+  }
+
+  function normalizeStateRecordExact(item, fallbackCat = "General") {
+    if (!item || typeof item !== "object") return null;
+    const amt = parseMoneyNum(item.amount ?? item.amt ?? item.value ?? item.price ?? item.total);
+    if (!Number.isFinite(amt)) return null;
+
+    const rawType = String(item.type ?? item.txnType ?? item.entryType ?? "").toLowerCase();
+    const type = rawType.includes("inc") || rawType === "credit" || rawType === "+" ? "income" : "expense";
+
+    const rawDate = String(item.date ?? item.createdDate ?? item.txnDate ?? "").trim();
+    const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : "No Date";
+
+    const category = String(
+      item.category ?? item.cat ?? item.categoryName ?? fallbackCat ?? "General"
+    ).trim() || "General";
+
+    const workspaceCategory = String(
+      item.workspaceCategory ?? (fallbackCat && fallbackCat !== "General" ? fallbackCat : "")
+    ).trim();
+
+    const paymentMode = String(item.paymentMode ?? item.mode ?? item.payMode ?? "Cash").trim() || "Cash";
+    const rawNote = String(item.note ?? item.notes ?? item.remark ?? item.source ?? item.title ?? "").trim();
+    const note = rawNote && rawNote !== "--------" ? rawNote : "-";
+
+    return {
+      date,
+      category,
+      workspaceCategory,
+      type,
+      paymentMode,
+      note,
+      amount: amt
+    };
+  }
+
+  function collectCurrentlyVisibleScreenRecords(forceCategory = null) {
+    const activeSectionEl = document.querySelector(".dl-section.active-section");
+    const sectionId = activeSectionEl ? activeSectionEl.id : "section-hisaab";
+
+    if (sectionId === "section-split") {
+      const splitDomRows = extractRowsFromVisibleDomTable("splitListContainer", "Split", true);
+      if (splitDomRows !== null) {
+        return { rows: splitDomRows, label: "Split Section (On Screen)" };
+      }
+    }
+
+    const activeCat = forceCategory || (typeof activeHisaabCategory !== "undefined" && activeHisaabCategory && activeHisaabCategory !== "all" ? String(activeHisaabCategory) : "");
+
+    if (activeCat) {
+      const catDomRows = extractRowsFromVisibleDomTable("tableContainer", activeCat, false);
+      if (catDomRows !== null) {
+        return { rows: catDomRows, label: `Category: ${activeCat} (On Screen)` };
+      }
+
+      const pool = [];
+      const seen = new Set();
+      function addCatItem(raw, hintCat) {
+        const rec = normalizeStateRecordExact(raw, hintCat);
+        if (!rec) return;
+        const tLow = activeCat.toLowerCase();
+        const match = rec.category.toLowerCase() === tLow || (rec.workspaceCategory && rec.workspaceCategory.toLowerCase() === tLow);
+        if (!match) return;
+        const key = `${rec.date}|${rec.type}|${rec.amount}|${rec.category}|${rec.paymentMode}|${rec.note}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        pool.push(rec);
+      }
+
+      (Array.isArray(window.appState?.entries) ? window.appState.entries : []).forEach((e) => addCatItem(e, e?.category || activeCat));
+      const buckets = window.appState?.categoryBuckets && typeof window.appState.categoryBuckets === "object" ? window.appState.categoryBuckets : {};
+      Object.keys(buckets).forEach((k) => {
+        const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+        const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+        arr.forEach((e) => addCatItem(e, e?.category || cleanCat));
+      });
+
+      return { rows: pool, label: `Category: ${activeCat}` };
+    }
+
+    const dailyDomRows = extractRowsFromVisibleDomTable("simpleDailyTableContainer", "General", false);
+    if (dailyDomRows !== null) {
+      return { rows: dailyDomRows, label: "Daily Transactions (On Screen)" };
+    }
+
+    const mainDomRows = extractRowsFromVisibleDomTable("tableContainer", "General", false);
+    if (mainDomRows !== null) {
+      return { rows: mainDomRows, label: "Active View (On Screen)" };
+    }
+
+    const allRows = [];
+    const seenAll = new Set();
+    function addAny(raw, hintCat) {
+      const rec = normalizeStateRecordExact(raw, hintCat);
+      if (!rec) return;
+      const key = `${rec.date}|${rec.type}|${rec.amount}|${rec.category}|${rec.paymentMode}|${rec.note}`;
+      if (seenAll.has(key)) return;
+      seenAll.add(key);
+      allRows.push(rec);
+    }
+    (Array.isArray(window.appState?.entries) ? window.appState.entries : []).forEach((e) => addAny(e, e?.category || "General"));
+    const buckets = window.appState?.categoryBuckets && typeof window.appState.categoryBuckets === "object" ? window.appState.categoryBuckets : {};
+    Object.keys(buckets).forEach((k) => {
+      const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+      const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+      arr.forEach((e) => addAny(e, e?.category || cleanCat));
+    });
+
+    return { rows: allRows, label: "All Records" };
+  }
+
+  function escHtmlSafe(s) {
+    if (typeof escapeHTML === "function") return escapeHTML(s);
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtCurrencySafe(n) {
+    if (typeof formatINR === "function") return formatINR(n);
+    return "₹" + Number(n || 0).toLocaleString("en-IN");
+  }
+
+  function todayStrSafe() {
+    if (typeof getTodayISO === "function") return getTodayISO();
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function buildPagedScreenPdfHtml(titleText, subtitleText, rows) {
+    const sorted = [...rows].sort((a, b) => {
+      const da = /^\d{4}-\d{2}-\d{2}/.test(a.date) ? a.date : "9999-99-99";
+      const db = /^\d{4}-\d{2}-\d{2}/.test(b.date) ? b.date : "9999-99-99";
+      return da.localeCompare(db);
+    });
+
+    const groups = new Map();
+    sorted.forEach((r) => {
+      const ym = /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : "No Date";
+      if (!groups.has(ym)) groups.set(ym, []);
+      groups.get(ym).push(r);
+    });
+
+    const pagesHtml = (groups.size ? Array.from(groups.entries()) : [["Current View", []]]).map(([ym, list], idx) => {
+      let inc = 0;
+      let exp = 0;
+      list.forEach((it) => {
+        if (it.type === "income") inc += it.amount;
+        else exp += it.amount;
+      });
+
+      const bodyTr = list.length
+        ? list.map((it) => {
+            const isInc = it.type === "income";
+            return `<tr>
+              <td>${escHtmlSafe(it.date)}</td>
+              <td>${escHtmlSafe(it.category)}</td>
+              <td>${escHtmlSafe(isInc ? "Income" : "Expense")}</td>
+              <td>${escHtmlSafe(it.paymentMode)}</td>
+              <td>${escHtmlSafe(it.note)}</td>
+              <td style="text-align:right;font-weight:700;color:${isInc ? "#047857" : "#b91c1c"};">
+                ${isInc ? "+" : "-"}${escHtmlSafe(fmtCurrencySafe(it.amount))}
+              </td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:16px;">No records currently open/visible on screen.</td></tr>`;
+
+      return `<section class="dl-screen-page" style="${idx > 0 ? "page-break-before:always;break-before:page;" : ""}padding:16px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:18px;font-weight:800;color:#0f172a;">${escHtmlSafe(titleText)}</div>
+            <div style="font-size:12px;color:#475569;">${escHtmlSafe(subtitleText)}</div>
+          </div>
+          <div style="font-size:13.5px;font-weight:800;background:#e2e8f0;color:#0f172a;padding:4px 10px;border-radius:6px;">
+            Month: ${escHtmlSafe(ym)}
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px;">
+          <span><strong>Records:</strong> ${list.length}</span>
+          <span style="color:#047857;"><strong>Income:</strong> ${escHtmlSafe(fmtCurrencySafe(inc))}</span>
+          <span style="color:#b91c1c;"><strong>Expense:</strong> ${escHtmlSafe(fmtCurrencySafe(exp))}</span>
+          <span><strong>Net:</strong> ${escHtmlSafe(fmtCurrencySafe(inc - exp))}</span>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Date</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Category</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Type</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Mode</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:left;">Details</th>
+              <th style="border:1px solid #cbd5e1;padding:6px;text-align:right;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${bodyTr}</tbody>
+        </table>
+      </section>`;
+    }).join("");
+
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>${escHtmlSafe(titleText)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        body { margin: 0; background: #fff; color: #0f172a; }
+        th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; word-break: break-word; }
+        tr { break-inside: avoid; page-break-inside: avoid; }
+        @media print { .no-print-bar { display: none !important; } .dl-screen-page { padding: 0 !important; } }
+      </style></head><body>
+      <div class="no-print-bar" style="padding:10px 16px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span style="font-size:13px;">Select <strong>Save as PDF</strong> to download & view your open records.</span>
+        <button onclick="window.print()" style="padding:7px 14px;border:none;border-radius:8px;background:#10b981;color:#052e16;font-weight:700;cursor:pointer;">Save / Download PDF</button>
+      </div>
+      ${pagesHtml}
+      <script>window.addEventListener("load", () => setTimeout(() => { try { window.print(); } catch (e) {} }, 250));<\/script>
+    </body></html>`;
+  }
+
+  function triggerScreenPdf(forcedCat = null) {
+    const { rows, label } = collectCurrentlyVisibleScreenRecords(forcedCat);
+    const html = buildPagedScreenPdfHtml(
+      `DhanLekha — ${label}`,
+      `Generated ${todayStrSafe()} | Month-wise Pages`,
+      rows
+    );
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, "_blank");
+    if (!win) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `DhanLekha-${todayStrSafe()}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  window.getAllDhanLekhaEntriesForPdf = (cat) => collectCurrentlyVisibleScreenRecords(cat).rows;
+  window.downloadDhanLekhaPdf = () => triggerScreenPdf(null);
+  window.downloadCategoryReportPdf = () => triggerScreenPdf(typeof activeHisaabCategory !== "undefined" ? activeHisaabCategory : null);
+  window.shareSplitReportPdf = () => triggerScreenPdf(null);
+  window.shareDhanLekhaPdf = () => triggerScreenPdf(null);
+  window.openPdfPreviewModal = () => triggerScreenPdf(null);
+})();
 </script>
 </body>
 </html>
