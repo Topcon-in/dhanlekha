@@ -4620,6 +4620,137 @@ function _dhanLekhaPagedCategoryPdf() {
   );
 }
 
+  function normalizePdfEntryRecordV2(item, fallbackCategory = "General") {
+  if (!item || typeof item !== "object") return null;
+  const rawAmount = item.amount ?? item.amt ?? item.value ?? item.price ?? item.total ?? 0;
+  const amount = toSafeNumber(rawAmount, NaN);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const rawType = String(item.type ?? item.txnType ?? item.entryType ?? "").toLowerCase();
+  const type = rawType.includes("inc") || rawType === "credit" || rawType === "+" ? "income" : "expense";
+
+  const rawDate = String(item.date ?? item.createdDate ?? item.txnDate ?? "").trim();
+  const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : "No Date";
+
+  const cat = String(
+    item.category ?? item.cat ?? item.categoryName ?? item.workspaceCategory ?? fallbackCategory ?? "General"
+  ).trim() || "General";
+
+  const paymentMode = String(item.paymentMode ?? item.mode ?? item.payMode ?? "Cash").trim() || "Cash";
+  const noteText = String(item.note ?? item.notes ?? item.remark ?? item.source ?? item.title ?? "").trim();
+
+  return {
+    id: String(item.id ?? `${date}_${amount}_${cat}_${noteText}`),
+    type,
+    amount,
+    date,
+    category: cat,
+    paymentMode,
+    note: noteText && noteText !== "--------" ? noteText : "-",
+    source: String(item.source ?? "").trim()
+  };
+}
+
+function getAllDhanLekhaEntriesForPdfV2(filterCategory = null) {
+  const combined = [];
+  const seenKeys = new Set();
+
+  function addNormalized(rawItem, fallbackCat = "General") {
+    const rec = normalizePdfEntryRecordV2(rawItem, fallbackCat);
+    if (!rec) return;
+    if (filterCategory && rec.category.toLowerCase() !== String(filterCategory).toLowerCase()) return;
+
+    const dedupeKey = `${rec.date}|${rec.type}|${rec.amount}|${rec.category}|${rec.note}|${rec.paymentMode}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+    combined.push(rec);
+  }
+
+  (Array.isArray(appState?.entries) ? appState.entries : []).forEach((e) => {
+    addNormalized(e, e?.category || "General");
+  });
+
+  const buckets = appState?.categoryBuckets && typeof appState.categoryBuckets === "object"
+    ? appState.categoryBuckets
+    : {};
+  Object.keys(buckets).forEach((k) => {
+    const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+    const arr = Array.isArray(buckets[k]) ? buckets[k] : [];
+    arr.forEach((e) => addNormalized(e, e?.category || cleanCat));
+  });
+
+  if (combined.length === 0) {
+    try {
+      const snapRaw = localStorage.getItem(BACKUP_SNAPSHOT_KEY) || localStorage.getItem(STORAGE_KEY);
+      if (snapRaw) {
+        const snapObj = JSON.parse(snapRaw);
+        const snapState = snapObj && snapObj.state && typeof snapObj.state === "object" ? snapObj.state : snapObj;
+        (Array.isArray(snapState?.entries) ? snapState.entries : []).forEach((e) => {
+          addNormalized(e, e?.category || "General");
+        });
+        const snapBuckets = snapState?.categoryBuckets && typeof snapState.categoryBuckets === "object"
+          ? snapState.categoryBuckets
+          : {};
+        Object.keys(snapBuckets).forEach((k) => {
+          const cleanCat = k.startsWith("cat_") ? k.slice(4).replace(/_/g, " ") : k;
+          const arr = Array.isArray(snapBuckets[k]) ? snapBuckets[k] : [];
+          arr.forEach((e) => addNormalized(e, e?.category || cleanCat));
+        });
+      }
+    } catch (e) {
+      console.error("PDF snapshot fallback error:", e);
+    }
+  }
+
+  combined.sort((a, b) => {
+    const da = /^\d{4}-\d{2}-\d{2}/.test(a.date) ? a.date : "9999-99-99";
+    const db = /^\d{4}-\d{2}-\d{2}/.test(b.date) ? b.date : "9999-99-99";
+    return da.localeCompare(db);
+  });
+
+  return combined;
+}
+
+function _dhanLekhaPagedDownloadPdfV2() {
+  const entriesList = getAllDhanLekhaEntriesForPdfV2(null);
+  triggerDirectPagedPdf(
+    "DhanLekha — Statement Report",
+    `Generated on ${getTodayISO()} | Month-wise Pages`,
+    entriesList
+  );
+}
+
+function _dhanLekhaPagedCategoryPdfV2() {
+  const cat = activeHisaabCategory || null;
+  const entriesList = getAllDhanLekhaEntriesForPdfV2(cat);
+  triggerDirectPagedPdf(
+    `DhanLekha — ${cat || "Category"} Report`,
+    `Generated on ${getTodayISO()} | Month-wise Pages`,
+    entriesList
+  );
+}
+
+function _dhanLekhaPagedSplitPdfV2() {
+  const splits = Array.isArray(appState?.splits) ? appState.splits : [];
+  const mappedSplits = splits.map((s) => ({
+    date: s.date || "",
+    category: s.settled ? "Split (Settled)" : "Split (Open)",
+    type: s.direction === "owed_to_me" ? "income" : "expense",
+    paymentMode: "Split",
+    note: `${s.person || "Member"}${s.note ? " — " + s.note : ""}`,
+    amount: s.amount || 0
+  }));
+  triggerDirectPagedPdf(
+    "DhanLekha — Split & Balances Report",
+    `Generated on ${getTodayISO()} | Month-wise Pages`,
+    mappedSplits
+  );
+}
+
+window.downloadDhanLekhaPdf = _dhanLekhaPagedDownloadPdfV2;
+window.downloadCategoryReportPdf = _dhanLekhaPagedCategoryPdfV2;
+window.shareSplitReportPdf = _dhanLekhaPagedSplitPdfV2;
+window.shareDhanLekhaPdf = _dhanLekhaPagedDownloadPdfV2;
 function _dhanLekhaPagedSplitPdf() {
   const splits = Array.isArray(appState?.splits) ? appState.splits : [];
   const mappedSplits = splits.map((s) => ({
