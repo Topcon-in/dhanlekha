@@ -5644,7 +5644,6 @@ window.downloadDhanLekhaPdf = function () {
     ["Total Expense", "Rs. 0", [1.0, 0.94, 0.94], [0.78, 0.16, 0.16]],
     ["Net Balance", "Rs. 0", [0.96, 0.95, 1.0], [0.39, 0.25, 0.78]]
   ];
-const summaryPairs = typeof summaryPairs !== "undefined" && Array.isArray(summaryPairs) ? summaryPairs : [];
   const cardMap = Object.fromEntries(summaryPairs);
   const boxW = 124;
   const boxGap = 9;
@@ -5663,7 +5662,7 @@ const summaryPairs = typeof summaryPairs !== "undefined" && Array.isArray(summar
     ops.push(`${accentRgb[0]} ${accentRgb[1]} ${accentRgb[2]} rg`);
     ops.push(`BT /F2 12 Tf ${x + 8} ${yBot + 14} Td (${esc(valText)}) Tj ET`);
   });
-const _isYearly = typeof isYearly !== "undefined" ? Boolean(isYearly) : false;
+
   let curTop = 212;
   const sectionTitle = isYearly ? "Yearly Monthly Summary" : "Transactions Statement";
   ops.push("0.09 0.15 0.24 rg");
