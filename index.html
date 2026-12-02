@@ -4352,42 +4352,134 @@ function renderYearlyTable(container, year) {
     "July", "August", "September", "October", "November", "December"
   ];
 
-  const rows = monthNames.map((name, idx) => {
-    const mNum = String(idx + 1).padStart(2, "0");
-    const prefix = `${year}-${mNum}`;
-    const mEntries = appState.entries.filter((e) => e.date && e.date.startsWith(prefix));
-    let inc = 0;
-    let exp = 0;
+  const activeCat =
+    typeof activeHisaabCategory === "string" &&
+    activeHisaabCategory.trim() &&
+    activeHisaabCategory !== "all"
+      ? activeHisaabCategory.trim()
+      : "";
 
-    mEntries.forEach((e) => {
-      const amt = toSafeNumber(e.amount, 0);
-      if (e.type === "income") inc += amt;
-      else exp += amt;
+  const slug = (v) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const numSafe = (v, fb = 0) => {
+    if (typeof toSafeNumber === "function") return toSafeNumber(v, fb);
+    const n = Number(String(v ?? "").replace(/[^0-9.-]/g, ""));
+    return Number.isFinite(n) ? n : fb;
+  };
+
+  function getCategoryBudgetAmt(catName) {
+    const budgets = window.appState?.categoryBudgets;
+    if (!budgets || typeof budgets !== "object") return null;
+    if (Object.prototype.hasOwnProperty.call(budgets, catName)) {
+      const val = numSafe(budgets[catName], NaN);
+      if (Number.isFinite(val) && val >= 0) return val;
+    }
+    const targetSlug = slug(catName);
+    for (const k of Object.keys(budgets)) {
+      if (slug(k) === targetSlug) {
+        const val = numSafe(budgets[k], NaN);
+        if (Number.isFinite(val) && val >= 0) return val;
+      }
+    }
+    return null;
+  }
+
+  function getScopedYearlySource() {
+    if (!activeCat) {
+      return (Array.isArray(appState?.entries) ? appState.entries : []).filter((e) => {
+        const ws = String(e?.workspaceCategory || "").trim();
+        return !ws || ws === "Daily";
+      });
+    }
+
+    const targetSlug = slug(activeCat);
+    const expectedBucketKey =
+      typeof getCategoryBucketKey === "function" ? getCategoryBucketKey(activeCat) : `cat_${targetSlug}`;
+
+    const items = [];
+    const seen = new Set();
+
+    function pushUnique(rec, fromBucket) {
+      if (!rec || typeof rec !== "object") return;
+      const ws = String(rec.workspaceCategory || "").trim();
+      const cat = String(rec.category || "").trim();
+
+      if (fromBucket) {
+        if (expectedBucketKey && fromBucket !== expectedBucketKey) return;
+      } else {
+        const matchWs = ws && ws.toLowerCase() !== "daily" && slug(ws) === targetSlug;
+        const matchCat = (!ws || ws.toLowerCase() === "daily") && slug(cat) === targetSlug;
+        if (!matchWs && !matchCat) return;
+      }
+
+      const idKey = String(
+        rec.id ?? `${rec.date || ""}_${rec.type || ""}_${rec.amount || ""}_${rec.note || ""}_${items.length}`
+      );
+      if (seen.has(idKey)) return;
+      seen.add(idKey);
+      items.push(rec);
+    }
+
+    const buckets =
+      window.appState?.categoryBuckets && typeof window.appState.categoryBuckets === "object"
+        ? window.appState.categoryBuckets
+        : {};
+
+    Object.keys(buckets).forEach((bKey) => {
+      const arr = Array.isArray(buckets[bKey]) ? buckets[bKey] : [];
+      arr.forEach((rec) => pushUnique(rec, bKey));
     });
 
-    const setBudget = getMonthBudgetValue(prefix);
-    const budgetCell = setBudget !== null ? formatINR(setBudget) : "-------";
-    const net = (setBudget !== null ? setBudget : 0) + inc - exp;
+    (Array.isArray(appState?.entries) ? appState.entries : []).forEach((rec) => {
+      pushUnique(rec, null);
+    });
 
-    return `<tr>
-      <td><strong>${name} ${escapeHTML(year)}</strong></td>
-      <td>${mEntries.length} entries</td>
-      <td>${budgetCell}</td>
-      <td style="color:#34d399; font-weight:600;">${formatINR(inc)}</td>
-      <td style="color:#f87171; font-weight:600;">${formatINR(exp)}</td>
-      <td style="color:#fbbf24; font-weight:700;">${formatINR(net)}</td>
-    </tr>`;
-  }).join("");
+    return items;
+  }
+
+  const scopedEntries = getScopedYearlySource();
+  const catBudget = activeCat ? getCategoryBudgetAmt(activeCat) : null;
+
+  const rows = monthNames
+    .map((name, idx) => {
+      const mNum = String(idx + 1).padStart(2, "0");
+      const prefix = `${year}-${mNum}`;
+      const mEntries = scopedEntries.filter((e) => e && e.date && String(e.date).startsWith(prefix));
+
+      let inc = 0;
+      let exp = 0;
+      mEntries.forEach((e) => {
+        const amt = numSafe(e.amount, 0);
+        if (e.type === "income") inc += amt;
+        else exp += amt;
+      });
+
+      const setBudget = activeCat
+        ? catBudget
+        : (typeof getMonthBudgetValue === "function" ? getMonthBudgetValue(prefix) : null);
+
+      const budgetCell = setBudget !== null && setBudget !== undefined ? formatINR(setBudget) : "-------";
+      const net = (setBudget !== null && setBudget !== undefined ? numSafe(setBudget, 0) : 0) + inc - exp;
+
+      return `<tr>
+        <td><strong>${name} ${escapeHTML(year)}</strong></td>
+        <td>${mEntries.length} entries</td>
+        <td>${budgetCell}</td>
+        <td style="color:#34d399;font-weight:700;">${formatINR(inc)}</td>
+        <td style="color:#f87171;font-weight:700;">${formatINR(exp)}</td>
+        <td style="font-weight:700;color:${net >= 0 ? "#34d399" : "#f87171"};">${formatINR(net)}</td>
+      </tr>`;
+    })
+    .join("");
 
   container.innerHTML = `
     <table>
       <thead>
         <tr>
           <th>Month</th>
-          <th>Total Entries</th>
-          <th>Fixed Budget</th>
-          <th>Total Income</th>
-          <th>Total Expense</th>
+          <th>Entries</th>
+          <th>Budget</th>
+          <th>Income</th>
+          <th>Expense</th>
           <th>Net Balance</th>
         </tr>
       </thead>
@@ -4395,7 +4487,6 @@ function renderYearlyTable(container, year) {
     </table>
   `;
 }
-
   function updateLastBackupUI() {
   const el = document.getElementById("lastBackupStatusText");
   if (!el) return;
