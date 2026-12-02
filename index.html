@@ -1341,15 +1341,16 @@ function hasAnySavedRecords(stateObj) {
   if (!stateObj || typeof stateObj !== "object") return false;
   const hasMain = Array.isArray(stateObj.entries) && stateObj.entries.length > 0;
   const hasSplits = Array.isArray(stateObj.splits) && stateObj.splits.length > 0;
-  const buckets = stateObj.categoryBuckets && typeof stateObj.categoryBuckets === "object" ? stateObj.categoryBuckets : {};
+  const buckets = stateObj.categoryBuckets && typeof stateObj.categoryBuckets === "object"
+    ? stateObj.categoryBuckets
+    : {};
   const hasBuckets = Object.values(buckets).some((arr) => Array.isArray(arr) && arr.length > 0);
   return hasMain || hasSplits || hasBuckets;
 }
 
 function loadState() {
   try {
-    const nativeRaw = loadFromPhoneStorage();
-const raw = localStorage.getItem(STORAGE_KEY) || nativeRaw;
+    const raw = localStorage.getItem(STORAGE_KEY);
     const backupRaw = localStorage.getItem(BACKUP_SNAPSHOT_KEY);
     let parsed = null;
 
@@ -1362,8 +1363,12 @@ const raw = localStorage.getItem(STORAGE_KEY) || nativeRaw;
       if (hasAnySavedRecords(backupParsed)) {
         parsed = {
           ...backupParsed,
-          entries: Array.isArray(backupParsed.entries) ? backupParsed.entries : (parsed?.entries || []),
-          splits: Array.isArray(backupParsed.splits) ? backupParsed.splits : (parsed?.splits || []),
+          entries: Array.isArray(backupParsed.entries)
+            ? backupParsed.entries
+            : (parsed?.entries || []),
+          splits: Array.isArray(backupParsed.splits)
+            ? backupParsed.splits
+            : (parsed?.splits || []),
           categoryBuckets: backupParsed.categoryBuckets && typeof backupParsed.categoryBuckets === "object"
             ? backupParsed.categoryBuckets
             : (parsed?.categoryBuckets || {})
@@ -1386,7 +1391,9 @@ const raw = localStorage.getItem(STORAGE_KEY) || nativeRaw;
         monthlyBudgets: budgetsMap,
         entries: Array.isArray(parsed.entries) ? parsed.entries : [],
         splits: Array.isArray(parsed.splits) ? parsed.splits : [],
-        categoryBuckets: parsed.categoryBuckets && typeof parsed.categoryBuckets === "object" ? parsed.categoryBuckets : {}
+        categoryBuckets: parsed.categoryBuckets && typeof parsed.categoryBuckets === "object"
+          ? parsed.categoryBuckets
+          : {}
       };
     } else {
       appState.monthlyBudgets = {};
@@ -1412,32 +1419,11 @@ function sanitizeStateBeforeSave(rawState) {
   return safeObj;
 }
 
-  function getNativeStorageBridge() {
-  return window.DhanLekhaNativeStorage || window.AndroidStorage || null;
-}
-
-function saveToPhoneStorage(serializedJson) {
-  const bridge = getNativeStorageBridge();
-  if (!bridge) return;
-  if (typeof bridge.saveData === "function") bridge.saveData(serializedJson);
-  else if (typeof bridge.writeData === "function") bridge.writeData(serializedJson);
-  else if (typeof bridge.setItem === "function") bridge.setItem(STORAGE_KEY, serializedJson);
-}
-
-function loadFromPhoneStorage() {
-  const bridge = getNativeStorageBridge();
-  if (!bridge) return null;
-  if (typeof bridge.loadData === "function") return bridge.loadData();
-  if (typeof bridge.readData === "function") return bridge.readData();
-  if (typeof bridge.getItem === "function") return bridge.getItem(STORAGE_KEY);
-  return null;
-}
 function saveState() {
   try {
     appState = sanitizeStateBeforeSave(appState);
     const serialized = JSON.stringify(appState);
     localStorage.setItem(STORAGE_KEY, serialized);
-    saveToPhoneStorage(serialized);
     if (hasAnySavedRecords(appState)) {
       localStorage.setItem(BACKUP_SNAPSHOT_KEY, serialized);
     }
