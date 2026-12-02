@@ -1966,18 +1966,7 @@ function confirmSafeReset() {
   closeSafeResetModal();
   renderApp();
 }
-    setupDone: false,
-    monthlyBudget: defaultBudget,
-    monthlyBudgets: {},
-    entries: []
-  };
-
-  saveState();
-  populateYears();
-  closeSafeResetModal();
-  renderApp();
-  openBudgetModal();
-}
+  
   const DEFAULT_CATEGORIES = ["General", "Food", "Travel", "Bills", "Shopping", "Health", "Salary/Income"];
   const HISAAB_CATEGORY_CONFIG = {
   Students: {
