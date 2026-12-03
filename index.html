@@ -1336,6 +1336,154 @@ function setMonthBudgetValue(ym, amount) {
   appState.monthlyBudgets[ym] = cleanAmt;
   appState.monthlyBudget = cleanAmt;
 }
+  function getCategoryMonthBudgetAmount(catName, ym) {
+  const catBudgets =
+    appState && typeof appState.categoryBudgets === "object" && appState.categoryBudgets
+      ? appState.categoryBudgets
+      : {};
+
+  if (catName && catName !== "all") {
+    const rawCat = catBudgets[catName];
+    if (rawCat && typeof rawCat === "object") {
+      if (ym && Object.prototype.hasOwnProperty.call(rawCat, ym)) {
+        return toSafeNumber(rawCat[ym], 0);
+      }
+      if (Object.prototype.hasOwnProperty.call(rawCat, "default")) {
+        return toSafeNumber(rawCat.default, 0);
+      }
+    } else if (typeof rawCat === "number" || typeof rawCat === "string") {
+      const num = toSafeNumber(rawCat, NaN);
+      if (Number.isFinite(num) && num >= 0) return num;
+    }
+  }
+
+  const monthVal = typeof getMonthBudgetValue === "function" ? getMonthBudgetValue(ym) : null;
+  if (typeof monthVal === "number" && Number.isFinite(monthVal) && monthVal >= 0) {
+    return monthVal;
+  }
+
+  return toSafeNumber(appState?.monthlyBudget, 0);
+}
+
+function setCategoryMonthBudgetAmount(catName, ym, amount) {
+  const cleanAmt = Math.max(0, toSafeNumber(amount, 0));
+  if (!appState.categoryBudgets || typeof appState.categoryBudgets !== "object") {
+    appState.categoryBudgets = {};
+  }
+
+  if (catName && catName !== "all") {
+    const existing = appState.categoryBudgets[catName];
+    const mapObj = existing && typeof existing === "object" ? { ...existing } : {};
+    if (ym && /^\d{4}-\d{2}$/.test(ym)) {
+      mapObj[ym] = cleanAmt;
+    } else {
+      mapObj.default = cleanAmt;
+    }
+    appState.categoryBudgets[catName] = mapObj;
+  } else if (ym && /^\d{4}-\d{2}$/.test(ym)) {
+    setMonthBudgetValue(ym, cleanAmt);
+  } else {
+    appState.monthlyBudget = cleanAmt;
+  }
+}
+
+function getYearlyMonthRowsData(year, category = "all", type = "all") {
+  const targetYear = String(year || new Date().getFullYear());
+  const monthNames = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+  ];
+
+  const allEntries = getAllDhanLekhaRecords();
+  const records = getFilteredRecordsByDatePeriod({
+    mode: "yearly",
+    year: targetYear,
+    category,
+    type,
+    entries: allEntries
+  });
+
+  return monthNames.map((name, idx) => {
+    const ym = `${targetYear}-${String(idx + 1).padStart(2, "0")}`;
+    let count = 0;
+    let income = 0;
+    let expense = 0;
+
+    records.forEach((item) => {
+      if (String(item.date || "").startsWith(ym)) {
+        count += 1;
+        const amt = toSafeNumber(item.amount, 0);
+        if (String(item.type).toLowerCase() === "income") {
+          income += amt;
+        } else {
+          expense += amt;
+        }
+      }
+    });
+
+    const budgetAmt = getCategoryMonthBudgetAmount(category, ym);
+    const hasBudget = budgetAmt > 0;
+    // Budget set hone par bacha hua budget (budget + income - expense) dikhega; warna net cashflow (income - expense)
+    const netBalance = hasBudget ? (budgetAmt + income - expense) : (income - expense);
+
+    return {
+      ym,
+      label: `${name} ${targetYear}`,
+      count,
+      budgetAmt,
+      budgetText: hasBudget ? formatINR(budgetAmt) : "--------",
+      income,
+      expense,
+      netBalance
+    };
+  });
+}
+
+function renderYearlySummaryTable(containerId = "tableContainer") {
+  const wrap = document.getElementById(containerId);
+  if (!wrap) return;
+
+  const year = document.getElementById("yearPicker")?.value || String(new Date().getFullYear());
+  const category =
+    typeof activeHisaabCategory !== "undefined" && activeHisaabCategory && activeHisaabCategory !== "all"
+      ? activeHisaabCategory
+      : (document.getElementById("categoryFilterSelect")?.value || "all");
+  const type = document.getElementById("typeFilterSelect")?.value || "all";
+
+  const rowsData = getYearlyMonthRowsData(year, category, type);
+
+  const rowsHTML = rowsData
+    .map((r) => {
+      const netColor = r.netBalance < 0 ? "#f87171" : "#34d399";
+      return `
+        <tr>
+          <td>${escapeHTML(r.label)}</td>
+          <td>${r.count} ${r.count === 1 ? "entry" : "entries"}</td>
+          <td style="font-weight:600; color:#38bdf8;">${escapeHTML(r.budgetText)}</td>
+          <td style="color:#34d399; font-weight:600;">${formatINR(r.income)}</td>
+          <td style="color:#f87171; font-weight:600;">${formatINR(r.expense)}</td>
+          <td style="font-weight:700; color:${netColor};">${formatINR(r.netBalance)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  wrap.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Month</th>
+          <th>Entries</th>
+          <th>Budget</th>
+          <th>Income</th>
+          <th>Expense</th>
+          <th>Net Balance</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHTML}</tbody>
+    </table>
+  `;
+}
 function getYearlyDisplayBudget(ym) {
   const activeCat = (typeof activeHisaabCategory !== "undefined" && activeHisaabCategory && activeHisaabCategory !== "all")
     ? String(activeHisaabCategory)
