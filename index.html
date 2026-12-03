@@ -946,6 +946,8 @@ body {
       </div>
      <div class="filter-controls">
         <button type="button" class="btn-secondary" id="toggleFiltersBtn" onclick="toggleAccountsFiltersPanel()" style="padding:7px 12px; font-size:13px;">Filters</button>
+       <input type="text" id="ddmmyyyyFilterInput" placeholder="DD/MM/YYYY" oninput="applyDDMMYYYYFilter()" style="width:130px; padding:7px 10px; font-size:13px;" />
+<button type="button" class="btn-secondary" style="padding:7px 10px; font-size:13px;" onclick="clearDDMMYYYYFilter()">Clear DD/MM/YYYY</button>
         <div id="filtersPopoverPanel" style="display:none; width:100%; flex-wrap:wrap; gap:8px; align-items:center; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px;">
           <div id="monthFilterWrap">
             <input type="month" id="monthPicker" onchange="renderApp()" />
@@ -1530,7 +1532,67 @@ function formatToDDMMYYYY(dateInput) {
 
   return combined;
 }
+function parseDDMMYYYYFilterValue(rawVal) {
+  const clean = String(rawVal || "").trim();
+  if (!clean) return null;
 
+  let m = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) {
+    const dd = m[1].padStart(2, "0");
+    const mm = m[2].padStart(2, "0");
+    const yyyy = m[3];
+    return { mode: "exact", iso: `${yyyy}-${mm}-${dd}`, dmy: `${dd}/${mm}/${yyyy}` };
+  }
+
+  m = clean.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+  if (m) {
+    const dd = m[1].padStart(2, "0");
+    const mm = m[2].padStart(2, "0");
+    return { mode: "dayMonth", mmdd: `-${mm}-${dd}`, dm: `${dd}/${mm}/` };
+  }
+
+  m = clean.match(/^(\d{1,2})[\/\-](\d{4})$/);
+  if (m) {
+    const mm = m[1].padStart(2, "0");
+    const yyyy = m[2];
+    return { mode: "monthYear", ym: `${yyyy}-${mm}`, my: `/${mm}/${yyyy}` };
+  }
+
+  m = clean.match(/^(\d{4})$/);
+  if (m) {
+    return { mode: "year", yyyy: m[1] };
+  }
+
+  return { mode: "text", text: clean.toLowerCase() };
+}
+
+function matchesDDMMYYYYFilter(itemDate, rawFilter) {
+  const parsed = parseDDMMYYYYFilterValue(rawFilter);
+  if (!parsed) return true;
+  const rawDate = String(itemDate || "").trim();
+  const dmyDate = typeof formatToDDMMYYYY === "function" ? formatToDDMMYYYY(rawDate) : rawDate;
+
+  if (parsed.mode === "exact") return rawDate.startsWith(parsed.iso) || dmyDate === parsed.dmy;
+  if (parsed.mode === "dayMonth") return rawDate.endsWith(parsed.mmdd) || dmyDate.startsWith(parsed.dm);
+  if (parsed.mode === "monthYear") return rawDate.startsWith(parsed.ym) || dmyDate.endsWith(parsed.my);
+  if (parsed.mode === "year") return rawDate.startsWith(`${parsed.yyyy}-`) || dmyDate.endsWith(`/${parsed.yyyy}`);
+  return rawDate.toLowerCase().includes(parsed.text) || dmyDate.toLowerCase().includes(parsed.text);
+}
+
+function applyDDMMYYYYFilter() {
+  const inp = document.getElementById("ddmmyyyyFilterInput");
+  window.activeDDMMYYYYFilter = (inp?.value || "").trim();
+  if (typeof renderApp === "function") renderApp();
+  if (typeof renderHisaabCategoryHub === "function") renderHisaabCategoryHub();
+}
+
+function clearDDMMYYYYFilter() {
+  const inp = document.getElementById("ddmmyyyyFilterInput");
+  if (inp) inp.value = "";
+  window.activeDDMMYYYYFilter = "";
+  if (typeof renderApp === "function") renderApp();
+  if (typeof renderHisaabCategoryHub === "function") renderHisaabCategoryHub();
+}
 function getFilteredRecordsByDatePeriod(options = {}) {
   const {
     mode = "yearly", // "today" | "monthly" | "yearly"
